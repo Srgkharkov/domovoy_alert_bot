@@ -62,7 +62,7 @@ func TestACText(t *testing.T) {
 	off := testAC
 	off.On, off.Online = false, false
 	got := acText("Викендица", off, "⏳ x")
-	for _, want := range []string{"Кондиционер — Викендица", "⚫ выключен", "нет связи", "🔥 тепло", "30 °C", "в комнате 21 °C", "⏳ x"} {
+	for _, want := range []string{"🔥 Кондиционер — Викендица", "⚫ выключен", "нет связи", "🔥 тепло", "30 °C", "в комнате 21 °C", "⏳ x"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("missing %q in %q", want, got)
 		}

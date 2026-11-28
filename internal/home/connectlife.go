@@ -135,7 +135,8 @@ func (c *ConnectLife) Switches(ctx context.Context) ([]Switch, error) {
 		if a.TypeCode != acType {
 			continue
 		}
-		label := "❄️ " + a.Name
+		// The icon follows the current mode: 🔥 when heating, ❄️ when cooling.
+		label := ModeIcon(hisenseModes[a.Status["t_work_mode"]]) + " " + a.Name
 		if !a.Online() {
 			label += " (нет связи)"
 		}

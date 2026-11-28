@@ -68,7 +68,7 @@ type retryJob struct {
 	homeID  string
 	chatID  int64
 	msgID   int
-	label   string // button caption, e.g. "выключить ❄️ Кондиционер"
+	label   string // button caption, e.g. "выключить 🔥 Кондиционер"
 	cancel  context.CancelFunc
 	stopped atomic.Bool
 
@@ -120,8 +120,8 @@ type jobSpec struct {
 	chatID int64
 	msgID  int
 	key    string // inflight key, released when the job ends
-	device string // e.g. "❄️ Кондиционер"
-	action string // e.g. "выключить ❄️ Кондиционер" (cancel button)
+	device string // e.g. "🔥 Кондиционер"
+	action string // e.g. "выключить 🔥 Кондиционер" (cancel button)
 	done   string // footer on success, without time
 	// attempt runs the command once.
 	attempt func(ctx context.Context) error

@@ -26,7 +26,7 @@ func ac(online bool, power string) connectlife.Appliance {
 		st = 1
 	}
 	return connectlife.Appliance{DeviceID: "d", PUID: "p1", Name: "Кондиционер", TypeCode: acType, OfflineState: st,
-		Status: map[string]string{"t_power": power, "f_temp_in": "21"}}
+		Status: map[string]string{"t_power": power, "f_temp_in": "21", "t_work_mode": "1"}}
 }
 
 func (f *fakeCL) Appliances(context.Context) ([]connectlife.Appliance, error) {
@@ -63,14 +63,14 @@ func TestConnectLifeReadRetriesWhileOffline(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(sw) != 1 || !sw[0].On || sw[0].Label != "❄️ Кондиционер" || len(*slept) != 1 {
+	if len(sw) != 1 || !sw[0].On || sw[0].Label != "🔥 Кондиционер" || len(*slept) != 1 {
 		t.Fatalf("switches = %+v, slept %v", sw, *slept)
 	}
 
 	// Still offline after all attempts: shown, marked.
 	c2, _ := newTestCL(&fakeCL{reads: [][]connectlife.Appliance{{ac(false, "0")}}})
 	sw, _ = c2.Switches(context.Background())
-	if len(sw) != 1 || sw[0].Label != "❄️ Кондиционер (нет связи)" {
+	if len(sw) != 1 || sw[0].Label != "🔥 Кондиционер (нет связи)" {
 		t.Fatalf("offline switch = %+v", sw)
 	}
 }

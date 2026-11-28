@@ -58,19 +58,28 @@ func (c ClimateChange) Describe() string {
 	return strings.Join(parts, ", ")
 }
 
-// ModeLabel is the display name of a mode.
-func ModeLabel(m string) string {
+// ModeIcon is the emoji of a mode; "🌀" if the mode is unknown.
+func ModeIcon(m string) string {
 	switch m {
 	case ModeCool:
-		return "❄️ холод"
+		return "❄️"
 	case ModeHeat:
-		return "🔥 тепло"
+		return "🔥"
 	case ModeDry:
-		return "💧 осушение"
+		return "💧"
 	case ModeFan:
-		return "💨 вентилятор"
+		return "💨"
 	case ModeAuto:
-		return "🅰️ авто"
+		return "🅰️"
+	}
+	return "🌀"
+}
+
+// ModeLabel is the display name of a mode.
+func ModeLabel(m string) string {
+	names := map[string]string{ModeCool: "холод", ModeHeat: "тепло", ModeDry: "осушение", ModeFan: "вентилятор", ModeAuto: "авто"}
+	if n, ok := names[m]; ok {
+		return ModeIcon(m) + " " + n
 	}
 	return "?"
 }

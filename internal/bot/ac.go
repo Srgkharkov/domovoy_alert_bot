@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -56,7 +57,7 @@ func (b *Bot) cmdAC(ctx context.Context, chatID int64, h home.Home) {
 
 func acText(homeName string, c home.Climate, footer string) string {
 	var sb strings.Builder
-	fmt.Fprintf(&sb, "%s — %s\n", c.Name, homeName)
+	fmt.Fprintf(&sb, "%s %s — %s\n", home.ModeIcon(c.Mode), c.Name, homeName)
 	if c.On {
 		sb.WriteString("Питание: 🟢 включён")
 	} else {
@@ -73,10 +74,6 @@ func acText(homeName string, c home.Climate, footer string) string {
 		sb.WriteString("\n\n" + footer)
 	}
 	return sb.String()
-}
-
-var modeIcons = map[string]string{
-	home.ModeCool: "❄️", home.ModeHeat: "🔥", home.ModeDry: "💧", home.ModeFan: "💨", home.ModeAuto: "🅰️",
 }
 
 func acKeyboard(homeID string, c home.Climate) tgbotapi.InlineKeyboardMarkup {
@@ -102,7 +99,7 @@ func acKeyboard(homeID string, c home.Climate) tgbotapi.InlineKeyboardMarkup {
 
 	var modes []tgbotapi.InlineKeyboardButton
 	for _, m := range home.Modes {
-		label := modeIcons[m]
+		label := home.ModeIcon(m)
 		if m == c.Mode {
 			label = "✓" + label
 		}
@@ -122,7 +119,7 @@ func parseACOp(op string, c home.Climate) (home.ClimateChange, bool) {
 		ch.Power = &on
 	case strings.HasPrefix(op, "m"):
 		m := op[1:]
-		if _, known := modeIcons[m]; !known {
+		if !slices.Contains(home.Modes, m) {
 			return ch, false
 		}
 		ch.Mode = m
