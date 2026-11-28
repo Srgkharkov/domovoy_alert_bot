@@ -60,17 +60,13 @@ func (b *Bot) handleCommand(ctx context.Context, m *tgbotapi.Message) {
 	switch cmd {
 	case "start", "help":
 		b.reply(chatID, helpText)
-	case "light", "scenes":
+	case "scenes":
 		if !b.hasHome(chatID, home.AqaraID) {
-			b.reply(chatID, fmt.Sprintf("Пульт и сценарии есть только в доме «%s».", b.homeName(home.AqaraID)))
+			b.reply(chatID, fmt.Sprintf("Сценарии есть только в доме «%s».", b.homeName(home.AqaraID)))
 			return
 		}
-		if cmd == "light" {
-			b.cmdLight(ctx, chatID)
-		} else {
-			b.cmdScenes(ctx, chatID)
-		}
-	case "devices", "status":
+		b.cmdScenes(ctx, chatID)
+	case "light", "devices", "status":
 		b.runPerHome(ctx, chatID, cmd)
 	case "access":
 		b.cmdAccess(chatID)
@@ -130,6 +126,10 @@ func (b *Bot) handleCallback(ctx context.Context, q *tgbotapi.CallbackQuery) {
 
 	if strings.HasPrefix(q.Data, callbackHomePrefix) {
 		b.handleHomeCallback(ctx, q)
+		return
+	}
+	if strings.HasPrefix(q.Data, callbackHomeSwitchPrefix) {
+		b.handleHomeSwitchCallback(ctx, q)
 		return
 	}
 	// Light panel and scenes act on the Aqara home.

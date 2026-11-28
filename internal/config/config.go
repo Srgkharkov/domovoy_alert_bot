@@ -66,8 +66,10 @@ type EWeLink struct {
 	AppID       string
 	AppSecret   string
 	RedirectURL string // https://<PUBLIC_DOMAIN>/ewelink/oauth
-	// HomeID binds eWeLink devices to an existing home (e.g. "tuya-123"),
-	// so they show up together with that home's devices.
+	// Family is the eWeLink home whose devices the bot uses ("" = all).
+	Family string
+	// HomeID merges eWeLink devices into an existing home (e.g. "tuya-123");
+	// empty = a separate home named after Family.
 	HomeID string
 }
 
@@ -133,6 +135,7 @@ func Load() (*Config, error) {
 			AppID:       os.Getenv("EWELINK_APP_ID"),
 			AppSecret:   os.Getenv("EWELINK_APP_SECRET"),
 			RedirectURL: os.Getenv("EWELINK_REDIRECT_URL"),
+			Family:      os.Getenv("EWELINK_FAMILY"),
 			HomeID:      os.Getenv("EWELINK_HOME"),
 		},
 		Alerts: Alerts{

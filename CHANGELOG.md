@@ -31,5 +31,7 @@
 
 - Клиент eWeLink API v2 (`internal/ewelink`): вход через OAuth2 с обменом кода на сервере бота (`/ewelink/oauth`), автообновление токена, дома и устройства. CLI: `domovoy ewelink auth`, `domovoy check` показывает устройства eWeLink.
 
+- Устройства eWeLink в доме: `/devices`, `/status` и пульт `/light` (реле, розетки, кран полива; одно- и многоканальные). `EWELINK_FAMILY`, `EWELINK_HOME`; составной дом `home.Composite` объединяет Tuya и eWeLink.
+
 ### Security
 - Токен Telegram-бота вырезается из ошибок и логов (net/http включает его в URL запроса).

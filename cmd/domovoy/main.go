@@ -110,6 +110,9 @@ func run(args []string) error {
 	if cfg.Tuya.Enabled() {
 		homes = append(homes, tuyaHomes(ctx, cfg.Tuya, log)...)
 	}
+	if cfg.EWeLink.Enabled() {
+		homes = withEWeLink(ctx, homes, newEWeLinkClient(cfg), cfg.EWeLink, log)
+	}
 	b, err := bot.New(ctx, bot.Options{
 		Token:          cfg.Telegram.Token,
 		Aqara:          home,
@@ -172,6 +175,44 @@ func newEWeLinkClient(cfg *config.Config) *ewelink.Client {
 		AppSecret:   cfg.EWeLink.AppSecret,
 		RedirectURL: cfg.EWeLink.RedirectURL,
 	}, filepath.Join(cfg.DataDir, "ewelink_token.json"))
+}
+
+// withEWeLink adds eWeLink devices: merged into the home EWELINK_HOME
+// (one house, two clouds) or as a separate home.
+func withEWeLink(ctx context.Context, homes []homepkg.Home, c *ewelink.Client, cfg config.EWeLink, log *slog.Logger) []homepkg.Home {
+	familyID, name := "", "eWeLink"
+	if cfg.Family != "" {
+		name = cfg.Family
+		reqCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+		families, err := c.Families(reqCtx)
+		cancel()
+		if err != nil {
+			// Without the family ID we would show devices of every home: skip.
+			log.Error("ewelink families, eWeLink disabled until restart", "err", err)
+			return homes
+		}
+		for _, f := range families {
+			if f.Name == cfg.Family {
+				familyID = f.ID
+			}
+		}
+		if familyID == "" {
+			log.Error("ewelink family not found, eWeLink disabled", "family", cfg.Family)
+			return homes
+		}
+	}
+	part := homepkg.NewEWeLink(c, "ewelink", name, familyID)
+	if cfg.HomeID == "" {
+		return append(homes, part)
+	}
+	for i, h := range homes {
+		if h.ID() == cfg.HomeID {
+			homes[i] = homepkg.NewComposite(h, part)
+			return homes
+		}
+	}
+	log.Error("EWELINK_HOME not found, eWeLink added as a separate home", "home", cfg.HomeID)
+	return append(homes, part)
 }
 
 func runEWeLink(ctx context.Context, c *ewelink.Client, args []string) error {

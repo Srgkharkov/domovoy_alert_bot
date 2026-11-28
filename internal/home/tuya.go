@@ -3,7 +3,6 @@ package home
 import (
 	"context"
 	"fmt"
-	"sort"
 	"strings"
 	"sync"
 
@@ -113,12 +112,7 @@ func (t *Tuya) Readings(ctx context.Context) ([]Reading, error) {
 			out = append(out, Reading{DeviceID: d.ID, Device: d.Name, Online: d.Online, Kind: kind, Value: v})
 		}
 	}
-	sort.SliceStable(out, func(i, j int) bool {
-		if out[i].Device != out[j].Device {
-			return out[i].Device < out[j].Device
-		}
-		return out[i].Kind < out[j].Kind
-	})
+	sortReadings(out)
 	return out, nil
 }
 

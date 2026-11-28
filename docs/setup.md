@@ -72,6 +72,8 @@
    `docker compose run --rm bot ewelink auth` — открыть ссылку, войти в eWeLink.
    Бот обменяет код на токен сам и покажет «eWeLink подключён». Код живёт недолго, поэтому обмен идёт на сервере.
 5. `docker compose run --rm bot check` покажет дома и устройства eWeLink.
+6. `EWELINK_FAMILY` — название дома в приложении eWeLink. Если тот же дом уже есть в боте через Tuya,
+   задайте `EWELINK_HOME=tuya-<home_id>`: устройства обоих облаков будут в одном доме (`/devices`, `/status`, `/light`).
 
 Токен действует 30 дней и обновляется автоматически (refresh token — 60 дней).
 Приложение на dev.ewelink.cc действует год — продлите его в консоли.
