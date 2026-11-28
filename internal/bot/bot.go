@@ -173,7 +173,7 @@ func (b *Bot) handleUpdate(ctx context.Context, upd tgbotapi.Update) {
 	switch {
 	case upd.Message != nil && !upd.Message.IsCommand() && upd.Message.ReplyToMessage != nil &&
 		b.isAllowed(upd.Message.Chat.ID) && b.handleTempReply(upd.Message):
-		// A typed temperature for the /ac panel.
+		// A typed temperature for the AC settings panel.
 	case upd.Message != nil && upd.Message.IsCommand():
 		b.handleCommand(ctx, upd.Message)
 	case upd.Message != nil && upd.Message.Chat.IsPrivate() && !b.isAllowed(upd.Message.Chat.ID):
