@@ -88,6 +88,15 @@ func (e *Error) Error() string {
 	return fmt.Sprintf("connectlife %s: code %d: %s", e.Endpoint, e.Code, e.Msg)
 }
 
+// codeDeviceOffline: the cloud has no connection to the appliance.
+const codeDeviceOffline = 5
+
+// IsOffline reports whether err says the appliance is not connected to the cloud.
+func IsOffline(err error) bool {
+	var e *Error
+	return errors.As(err, &e) && e.Code == codeDeviceOffline
+}
+
 // ErrTermsNotAccepted: the account must accept updated terms in the app.
 var ErrTermsNotAccepted = errors.New("connectlife: accept the updated terms in the ConnectLife app, then retry")
 

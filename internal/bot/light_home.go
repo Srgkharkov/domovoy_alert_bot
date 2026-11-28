@@ -2,7 +2,6 @@ package bot
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -67,9 +66,9 @@ func homeLightKeyboard(homeID string, switches []home.Switch) tgbotapi.InlineKey
 	return tgbotapi.NewInlineKeyboardMarkup(rows...)
 }
 
-// switchTimeout bounds a background toggle, including verification and a
-// re-send for flaky clouds (ConnectLife: 2 × 15 s).
-const switchTimeout = 90 * time.Second
+// switchTimeout bounds one toggle attempt, including verification
+// (ConnectLife waits 15 s before checking).
+const switchTimeout = 60 * time.Second
 
 // handleHomeSwitchCallback toggles a switch. The command runs in the
 // background: some clouds need tens of seconds to confirm, and the update
@@ -127,43 +126,103 @@ func (b *Bot) handleHomeSwitchCallback(ctx context.Context, q *tgbotapi.Callback
 	b.answerCallback(q.ID, "⏳ Отправляю команду")
 	b.editHomeLight(chatID, msgID, h, switches, fmt.Sprintf("%s %s %s: %s ⏳", time.Now().Format("15:04"), who, verbing, label))
 
-	go func() {
-		defer b.inflight.Delete(key)
-		bg, cancel := context.WithTimeout(context.Background(), switchTimeout)
-		defer cancel()
+	go b.runSwitchJob(sw, h, switchID, turnOn, label, who, verb, chatID, msgID, key)
+}
 
-		err := sw.SetSwitch(bg, switchID, turnOn)
-		var footer string
-		switch {
-		case err == nil:
-			footer = fmt.Sprintf("%s %s %s: %s ✅", time.Now().Format("15:04"), who, verb, label)
-		case errors.Is(err, home.ErrNotConfirmed):
-			footer = fmt.Sprintf("%s ⚠️ %s: команда отправлена дважды, но устройство не подтвердило. Попробуйте позже.", time.Now().Format("15:04"), label)
-		default:
-			footer = fmt.Sprintf("%s ⚠️ Не удалось переключить: %s", time.Now().Format("15:04"), label)
-		}
+// runSwitchJob executes a toggle in the background. Unreachable devices are
+// retried every retryEvery for retryFor, with a cancel button on the panel.
+func (b *Bot) runSwitchJob(sw home.Switcher, h home.Home, switchID string, turnOn bool,
+	label, who, verb string, chatID int64, msgID int, key string) {
+	defer b.inflight.Delete(key)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	action := "выключить "
+	if turnOn {
+		action = "включить "
+	}
+	job := &retryJob{homeID: h.ID(), chatID: chatID, msgID: msgID, label: action + label, cancel: cancel}
+	b.addJob(job)
+	defer b.jobs.Delete(job.id)
+
+	attempt := func(ctx context.Context) error {
+		actx, acancel := context.WithTimeout(ctx, switchTimeout)
+		defer acancel()
+		err := sw.SetSwitch(actx, switchID, turnOn)
 		if err != nil {
-			b.log.Error("set switch", "home", homeID, "id", switchID, "err", err)
+			b.log.Warn("set switch attempt", "home", h.ID(), "id", switchID, "err", err)
 		}
+		return err
+	}
+	waiting := func(n int, until time.Time) {
+		b.refreshHomeLight(ctx, sw, h, chatID, msgID, fmt.Sprintf(
+			"⏳ %s не отвечает (попытка %d). Продолжаю раз в %s до %s.",
+			label, n, humanDuration(b.retryEvery), until.Format("15:04")), "", false)
+	}
+	outcome, err := runRetry(ctx, attempt, b.retryEvery, b.retryFor, time.Now, waiting)
+	job.stopped.Store(true)
 
-		fresh, ferr := sw.Switches(bg)
-		if ferr != nil {
-			fresh = switches
+	now := time.Now().Format("15:04")
+	var footer string
+	switch outcome {
+	case retryDone:
+		footer = fmt.Sprintf("%s %s %s: %s ✅", now, who, verb, label)
+	case retryCancelled:
+		by, _ := job.cancelledBy.Load().(string)
+		footer = fmt.Sprintf("%s ✖ %s отменил(а) команду: %s", now, by, job.label)
+	case retryTimedOut:
+		footer = fmt.Sprintf("%s ⚠️ %s так и не ответил за %s. Команда не выполнена.", now, label, humanDuration(b.retryFor))
+	default:
+		footer = fmt.Sprintf("%s ⚠️ Не удалось переключить: %s", now, label)
+	}
+	b.log.Info("switch job finished", "home", h.ID(), "id", switchID, "outcome", outcome, "err", err)
+
+	// Fresh context: the job context may be cancelled.
+	rctx, rcancel := context.WithTimeout(context.Background(), switchTimeout)
+	defer rcancel()
+	confirmed := ""
+	if outcome == retryDone {
+		confirmed = switchID
+	}
+	b.refreshHomeLight(rctx, sw, h, chatID, msgID, footer, confirmed, turnOn)
+}
+
+// refreshHomeLight re-reads switches and redraws the panel. confirmedID, if
+// set, is a switch whose new state on was just confirmed: it is shown so even
+// if the cloud still reports the old value for a moment.
+func (b *Bot) refreshHomeLight(ctx context.Context, sw home.Switcher, h home.Home, chatID int64, msgID int,
+	footer, confirmedID string, on bool) {
+	switches, err := sw.Switches(ctx)
+	if err != nil {
+		b.log.Error("reload switches", "home", h.ID(), "err", err)
+		return
+	}
+	for i := range switches {
+		if confirmedID != "" && switches[i].ID == confirmedID {
+			switches[i].On = on
 		}
-		if err == nil {
-			// The cloud may report the old value for a moment; trust the result.
-			for i := range fresh {
-				if fresh[i].ID == switchID {
-					fresh[i].On = turnOn
-				}
-			}
-		}
-		b.editHomeLight(chatID, msgID, h, fresh, footer)
-	}()
+	}
+	b.editHomeLight(chatID, msgID, h, switches, footer)
+}
+
+func humanDuration(d time.Duration) string {
+	switch {
+	case d == time.Minute:
+		return "минуту"
+	case d == time.Hour:
+		return "час"
+	case d%time.Hour == 0:
+		return fmt.Sprintf("%d ч", int(d.Hours()))
+	case d%time.Minute == 0:
+		return fmt.Sprintf("%d мин", int(d.Minutes()))
+	}
+	return d.String()
 }
 
 func (b *Bot) editHomeLight(chatID int64, msgID int, h home.Home, switches []home.Switch, footer string) {
-	edit := tgbotapi.NewEditMessageTextAndMarkup(chatID, msgID, homeLightText(h.Name(), footer), homeLightKeyboard(h.ID(), switches))
+	kb := homeLightKeyboard(h.ID(), switches)
+	kb.InlineKeyboard = append(kb.InlineKeyboard, b.cancelRows(chatID, msgID)...)
+	edit := tgbotapi.NewEditMessageTextAndMarkup(chatID, msgID, homeLightText(h.Name(), footer), kb)
 	if _, err := b.api.Send(edit); err != nil && !strings.Contains(err.Error(), "message is not modified") {
 		b.log.Error("edit light panel", "err", b.errText(err))
 	}

@@ -9,8 +9,20 @@ import (
 	"github.com/srgkharkov/domovoy_alert_bot/internal/connectlife"
 )
 
-// ErrNotConfirmed: the command was sent, but the device state did not change.
-var ErrNotConfirmed = errors.New("команда отправлена, но устройство не подтвердило выполнение")
+// Errors of commands to devices behind unreliable clouds. Both mean "try
+// again later" (see Unreachable).
+var (
+	// ErrNotConfirmed: the command was sent, but the device state did not change.
+	ErrNotConfirmed = errors.New("команда отправлена, но устройство не подтвердило выполнение")
+	// ErrOffline: the cloud reports the device as not connected.
+	ErrOffline = errors.New("устройство не на связи с облаком")
+)
+
+// Unreachable reports whether a command failed because the device did not
+// respond, so retrying later may help.
+func Unreachable(err error) bool {
+	return errors.Is(err, ErrNotConfirmed) || errors.Is(err, ErrOffline)
+}
 
 // ConnectLifeAPI is the subset of the ConnectLife client used here.
 type ConnectLifeAPI interface {
@@ -25,14 +37,14 @@ const acType = "009"
 //
 // The ConnectLife cloud is flaky: an appliance often shows offline for a few
 // seconds and commands are acknowledged but not executed. So reads are
-// retried, and every command is verified after VerifyDelay and re-sent once.
+// retried, and every command is verified after VerifyDelay. Longer retries
+// (minutes) are the caller's job: see Unreachable.
 type ConnectLife struct {
 	api      ConnectLifeAPI
 	id, name string
 
 	ReadAttempts int           // reads while any appliance looks offline
 	ReadDelay    time.Duration // pause between such reads
-	SendAttempts int           // command attempts
 	VerifyDelay  time.Duration // wait before checking that a command took effect
 	sleep        func(ctx context.Context, d time.Duration) error
 }
@@ -41,8 +53,8 @@ func NewConnectLife(api ConnectLifeAPI, id, name string) *ConnectLife {
 	return &ConnectLife{
 		api: api, id: id, name: name,
 		ReadAttempts: 3, ReadDelay: 3 * time.Second,
-		SendAttempts: 2, VerifyDelay: 15 * time.Second,
-		sleep: sleepCtx,
+		VerifyDelay: 15 * time.Second,
+		sleep:       sleepCtx,
 	}
 }
 
@@ -132,34 +144,41 @@ func (c *ConnectLife) Switches(ctx context.Context) ([]Switch, error) {
 	return out, nil
 }
 
-// SetSwitch sends the power command, waits VerifyDelay, checks the state and
-// re-sends if needed. Returns ErrNotConfirmed if the state never changed.
+// SetSwitch sends the power command, waits VerifyDelay and checks the state.
+// Returns ErrOffline or ErrNotConfirmed if the device did not respond.
 func (c *ConnectLife) SetSwitch(ctx context.Context, puid string, on bool) error {
 	want := "0"
 	if on {
 		want = "1"
 	}
-	var lastErr error
-	for attempt := 1; attempt <= c.SendAttempts; attempt++ {
-		if err := c.api.SetProperties(ctx, puid, map[string]string{"t_power": want}); err != nil {
-			lastErr = err
+	return c.command(ctx, puid, map[string]string{"t_power": want})
+}
+
+// command sets properties and verifies that every one of them took effect.
+func (c *ConnectLife) command(ctx context.Context, puid string, props map[string]string) error {
+	if err := c.api.SetProperties(ctx, puid, props); err != nil {
+		if connectlife.IsOffline(err) {
+			return ErrOffline
 		}
-		if err := c.sleep(ctx, c.VerifyDelay); err != nil {
-			return err
-		}
-		list, err := c.api.Appliances(ctx)
-		if err != nil {
-			lastErr = err
+		return err
+	}
+	if err := c.sleep(ctx, c.VerifyDelay); err != nil {
+		return err
+	}
+	list, err := c.api.Appliances(ctx)
+	if err != nil {
+		return fmt.Errorf("%w: %v", ErrNotConfirmed, err)
+	}
+	for _, a := range list {
+		if a.PUID != puid {
 			continue
 		}
-		for _, a := range list {
-			if a.PUID == puid && a.Status["t_power"] == want {
-				return nil
+		for k, v := range props {
+			if a.Status[k] != v {
+				return ErrNotConfirmed
 			}
 		}
-	}
-	if lastErr != nil {
-		return fmt.Errorf("%w: %v", ErrNotConfirmed, lastErr)
+		return nil
 	}
 	return ErrNotConfirmed
 }

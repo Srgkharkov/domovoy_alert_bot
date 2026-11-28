@@ -128,6 +128,10 @@ func (b *Bot) handleCallback(ctx context.Context, q *tgbotapi.CallbackQuery) {
 		b.handleHomeCallback(ctx, q)
 		return
 	}
+	if strings.HasPrefix(q.Data, callbackCancelPrefix) {
+		b.handleCancelCallback(q)
+		return
+	}
 	if strings.HasPrefix(q.Data, callbackHomeSwitchPrefix) {
 		b.handleHomeSwitchCallback(ctx, q)
 		return

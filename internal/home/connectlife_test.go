@@ -17,6 +17,7 @@ type fakeCL struct {
 	power    string
 	applyOn  int // SetProperties call number that takes effect (0 = never)
 	setCalls int
+	offline  bool // SetProperties fails with "Device offline"
 }
 
 func ac(online bool, power string) connectlife.Appliance {
@@ -39,6 +40,9 @@ func (f *fakeCL) Appliances(context.Context) ([]connectlife.Appliance, error) {
 
 func (f *fakeCL) SetProperties(_ context.Context, _ string, p map[string]string) error {
 	f.setCalls++
+	if f.offline {
+		return &connectlife.Error{Endpoint: "/device/pu/property/set", Code: 5, Msg: "Device offline"}
+	}
 	if f.applyOn != 0 && f.setCalls >= f.applyOn {
 		f.power = p["t_power"]
 	}
@@ -73,23 +77,32 @@ func TestConnectLifeReadRetriesWhileOffline(t *testing.T) {
 
 func TestConnectLifeCommandVerified(t *testing.T) {
 	for _, tt := range []struct {
-		name     string
-		applyOn  int
-		wantErr  error
-		wantSets int
+		name    string
+		api     *fakeCL
+		wantErr error
 	}{
-		{"first try", 1, nil, 1},
-		{"re-sent", 2, nil, 2},
-		{"never", 0, ErrNotConfirmed, 2},
+		{"applied", &fakeCL{power: "0", applyOn: 1}, nil},
+		{"not applied", &fakeCL{power: "0"}, ErrNotConfirmed},
+		{"offline", &fakeCL{power: "0", offline: true}, ErrOffline},
 	} {
-		api := &fakeCL{power: "0", applyOn: tt.applyOn}
-		c, slept := newTestCL(api)
+		c, slept := newTestCL(tt.api)
 		err := c.SetSwitch(context.Background(), "p1", true)
-		if !errors.Is(err, tt.wantErr) || (tt.wantErr == nil && err != nil) {
+		if tt.wantErr == nil && err != nil || tt.wantErr != nil && !errors.Is(err, tt.wantErr) {
 			t.Errorf("%s: err = %v", tt.name, err)
 		}
-		if api.setCalls != tt.wantSets || len(*slept) != tt.wantSets || (*slept)[0] != 15*time.Second {
-			t.Errorf("%s: sets %d, slept %v", tt.name, api.setCalls, *slept)
+		if tt.api.setCalls != 1 {
+			t.Errorf("%s: set calls = %d, want 1 (retries are the caller's job)", tt.name, tt.api.setCalls)
+		}
+		// No verification wait when the cloud already said "offline".
+		wantSleep := 1
+		if tt.wantErr == ErrOffline {
+			wantSleep = 0
+		}
+		if len(*slept) != wantSleep {
+			t.Errorf("%s: slept %v", tt.name, *slept)
+		}
+		if Unreachable(err) != (tt.wantErr != nil) {
+			t.Errorf("%s: Unreachable = %v", tt.name, Unreachable(err))
 		}
 	}
 }

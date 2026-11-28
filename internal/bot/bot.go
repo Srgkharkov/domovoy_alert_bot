@@ -42,6 +42,9 @@ type Bot struct {
 	redact  *strings.Replacer
 
 	inflight sync.Map // "<homeID>|<switchID>" -> toggle running in background
+	jobs     sync.Map // job ID -> *retryJob (commands retried in background)
+
+	retryEvery, retryFor time.Duration
 
 	// Access requests (optional, see EnableAccessRequests). Updates are
 	// handled sequentially, so pending maps need no locking.
@@ -105,6 +108,7 @@ func newBot(aqaraAPI SmartHome, homes []home.Home, allowedChatIDs []int64, log *
 		home: aqaraAPI, homes: homes, byID: map[string]home.Home{},
 		allowed: map[int64]bool{}, log: log, redact: strings.NewReplacer(),
 		pending: map[int64]bool{}, pendingTitle: map[int64]string{},
+		retryEvery: defaultRetryEvery, retryFor: defaultRetryFor,
 	}
 	for _, h := range homes {
 		b.byID[h.ID()] = h
