@@ -9,7 +9,7 @@ import (
 
 var testAC = home.Climate{
 	ID: "2:pu000098650051000200030003000001781273a76a70", Name: "Кондиционер", Online: true,
-	On: true, Mode: home.ModeHeat, Target: 30, Room: 21, HasRoom: true, Min: 16, Max: 30,
+	On: true, Mode: home.ModeHeat, Target: 30, Room: 21, HasRoom: true, Min: 16, Max: 32,
 }
 
 func TestACKeyboardFitsCallbackLimit(t *testing.T) {
@@ -24,8 +24,8 @@ func TestACKeyboardFitsCallbackLimit(t *testing.T) {
 		}
 	}
 	got := strings.Join(ops, " | ")
-	// At the maximum: no "+1°" button; current mode is checked.
-	if strings.Contains(got, "+ 1°") || !strings.Contains(got, "− 1° (29)") || !strings.Contains(got, "✓🔥") || !strings.Contains(got, "⏻ Выключить") {
+	// 30 °C is below the 32 °C maximum: both buttons; current mode is checked.
+	if !strings.Contains(got, "+ 1° (31)") || !strings.Contains(got, "− 1° (29)") || !strings.Contains(got, "✓🔥") || !strings.Contains(got, "⏻ Выключить") {
 		t.Errorf("buttons: %s", got)
 	}
 	ls := homeLightKeyboard("tuya-123456789", []home.Switch{{ID: testAC.ID, Label: "x"}})
@@ -47,7 +47,10 @@ func TestParseACOp(t *testing.T) {
 	if !ok || *ch.Target != 24 || ch.Describe() != "24 °C" {
 		t.Errorf("t24: %+v", ch)
 	}
-	for _, bad := range []string{"t31", "t15", "tx", "mhot", "zz"} {
+	if _, ok := parseACOp("t32", testAC); !ok {
+		t.Error("t32 must be accepted")
+	}
+	for _, bad := range []string{"t33", "t15", "tx", "mhot", "zz"} {
 		if _, ok := parseACOp(bad, testAC); ok {
 			t.Errorf("%q must be rejected", bad)
 		}

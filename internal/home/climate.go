@@ -112,7 +112,9 @@ func (c *ConnectLife) Climates(ctx context.Context) ([]Climate, error) {
 		cl := Climate{
 			ID: a.PUID, Name: a.Name, Online: a.Online(),
 			On: a.Status["t_power"] == "1", Mode: hisenseModes[a.Status["t_work_mode"]],
-			Min: 16, Max: 30,
+			// Set point range of Hisense split ACs (type 009): "16~32" °C
+			// in the device description of Connectlife-LLC/HomeAssistantPlugin.
+			Min: 16, Max: 32,
 		}
 		cl.Target, _ = number(a.Status["t_temp"])
 		cl.Room, cl.HasRoom = number(a.Status["f_temp_in"])

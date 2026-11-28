@@ -139,7 +139,7 @@ func TestConnectLifeClimate(t *testing.T) {
 	if err != nil || len(list) != 1 {
 		t.Fatalf("climates = %+v, %v", list, err)
 	}
-	if cl := list[0]; !cl.On || cl.Room != 21 || !cl.HasRoom || cl.Max != 30 {
+	if cl := list[0]; !cl.On || cl.Room != 21 || !cl.HasRoom || cl.Max != 32 {
 		t.Errorf("climate = %+v", cl)
 	}
 
