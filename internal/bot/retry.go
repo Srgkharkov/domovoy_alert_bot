@@ -2,6 +2,7 @@ package bot
 
 import (
 	"context"
+	"fmt"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -111,4 +112,80 @@ func (b *Bot) handleCancelCallback(q *tgbotapi.CallbackQuery) {
 	j.cancelledBy.Store(displayName(q.From))
 	j.cancel()
 	b.answerCallback(q.ID, "✖ Отменено")
+}
+
+// jobSpec describes a background command shown on a panel message.
+type jobSpec struct {
+	homeID string
+	chatID int64
+	msgID  int
+	key    string // inflight key, released when the job ends
+	device string // e.g. "❄️ Кондиционер"
+	action string // e.g. "выключить ❄️ Кондиционер" (cancel button)
+	done   string // footer on success, without time
+	// attempt runs the command once.
+	attempt func(ctx context.Context) error
+	// render redraws the panel with a footer; confirmed is true after success.
+	render func(ctx context.Context, footer string, confirmed bool)
+}
+
+// runJob runs a command in the background with retries (see runRetry) and
+// keeps the panel up to date. Call it in a goroutine.
+func (b *Bot) runJob(s jobSpec) {
+	defer b.inflight.Delete(s.key)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	job := &retryJob{homeID: s.homeID, chatID: s.chatID, msgID: s.msgID, label: s.action, cancel: cancel}
+	b.addJob(job)
+	defer b.jobs.Delete(job.id)
+
+	attempt := func(ctx context.Context) error {
+		actx, acancel := context.WithTimeout(ctx, switchTimeout)
+		defer acancel()
+		err := s.attempt(actx)
+		if err != nil {
+			b.log.Warn("command attempt", "home", s.homeID, "action", s.action, "err", err)
+		}
+		return err
+	}
+	waiting := func(n int, until time.Time) {
+		s.render(ctx, fmt.Sprintf("⏳ %s не отвечает (попытка %d). Продолжаю раз в %s до %s.",
+			s.device, n, humanDuration(b.retryEvery), until.Format("15:04")), false)
+	}
+	outcome, err := runRetry(ctx, attempt, b.retryEvery, b.retryFor, time.Now, waiting)
+	job.stopped.Store(true)
+	b.log.Info("command finished", "home", s.homeID, "action", s.action, "outcome", outcome, "err", err)
+
+	now := time.Now().Format("15:04")
+	var footer string
+	switch outcome {
+	case retryDone:
+		footer = now + " " + s.done + " ✅"
+	case retryCancelled:
+		by, _ := job.cancelledBy.Load().(string)
+		footer = fmt.Sprintf("%s ✖ %s отменил(а) команду: %s", now, by, s.action)
+	case retryTimedOut:
+		footer = fmt.Sprintf("%s ⚠️ %s так и не ответил за %s. Команда не выполнена.", now, s.device, humanDuration(b.retryFor))
+	default:
+		footer = fmt.Sprintf("%s ⚠️ Не удалось выполнить: %s", now, s.action)
+	}
+	// Fresh context: the job context may be cancelled.
+	rctx, rcancel := context.WithTimeout(context.Background(), switchTimeout)
+	defer rcancel()
+	s.render(rctx, footer, outcome == retryDone)
+}
+
+func humanDuration(d time.Duration) string {
+	switch {
+	case d == time.Minute:
+		return "минуту"
+	case d == time.Hour:
+		return "час"
+	case d%time.Hour == 0:
+		return fmt.Sprintf("%d ч", int(d.Hours()))
+	case d%time.Minute == 0:
+		return fmt.Sprintf("%d мин", int(d.Minutes()))
+	}
+	return d.String()
 }

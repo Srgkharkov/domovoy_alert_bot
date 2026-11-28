@@ -21,6 +21,7 @@ const (
 func commandList() []tgbotapi.BotCommand {
 	return []tgbotapi.BotCommand{
 		{Command: "light", Description: "Пульт: свет и розетки"},
+		{Command: "ac", Description: "Кондиционер: режим и температура"},
 		{Command: "status", Description: "Показания датчиков: температура, мощность"},
 		{Command: "devices", Description: "Список устройств и их статус"},
 		{Command: "scenes", Description: "Запустить сценарий"},
@@ -32,6 +33,7 @@ func commandList() []tgbotapi.BotCommand {
 const helpText = `Домовой на связи 🏠
 
 /light — пульт: свет и розетки
+/ac — кондиционер: вкл/выкл, режим, температура
 /status — показания датчиков: температура, влажность, мощность
 /devices — список устройств и их статус
 /scenes — список сценариев (нажмите кнопку, чтобы запустить)
@@ -66,7 +68,7 @@ func (b *Bot) handleCommand(ctx context.Context, m *tgbotapi.Message) {
 			return
 		}
 		b.cmdScenes(ctx, chatID)
-	case "light", "devices", "status":
+	case "light", "ac", "devices", "status":
 		b.runPerHome(ctx, chatID, cmd)
 	case "access":
 		b.cmdAccess(chatID)
@@ -130,6 +132,10 @@ func (b *Bot) handleCallback(ctx context.Context, q *tgbotapi.CallbackQuery) {
 	}
 	if strings.HasPrefix(q.Data, callbackCancelPrefix) {
 		b.handleCancelCallback(q)
+		return
+	}
+	if strings.HasPrefix(q.Data, callbackACPrefix) {
+		b.handleACCallback(ctx, q)
 		return
 	}
 	if strings.HasPrefix(q.Data, callbackHomeSwitchPrefix) {

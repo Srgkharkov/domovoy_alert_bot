@@ -69,6 +69,7 @@ func (b *Bot) homeName(id string) string {
 // perHomeCommands run against one home; with several homes the bot asks which.
 var perHomeCommands = map[string]func(b *Bot, ctx context.Context, chatID int64, h home.Home){
 	"light":   (*Bot).cmdLightHome,
+	"ac":      (*Bot).cmdAC,
 	"devices": (*Bot).cmdDevices,
 	"status":  (*Bot).cmdStatus,
 }

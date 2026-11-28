@@ -131,3 +131,50 @@ func (errCL) Appliances(context.Context) ([]connectlife.Appliance, error) {
 	return nil, errors.New("timeout")
 }
 func (errCL) SetProperties(context.Context, string, map[string]string) error { return nil }
+
+func TestConnectLifeClimate(t *testing.T) {
+	api := &fakeCL{power: "1", applyOn: 1}
+	c, _ := newTestCL(api)
+	list, err := c.Climates(context.Background())
+	if err != nil || len(list) != 1 {
+		t.Fatalf("climates = %+v, %v", list, err)
+	}
+	if cl := list[0]; !cl.On || cl.Room != 21 || !cl.HasRoom || cl.Max != 30 {
+		t.Errorf("climate = %+v", cl)
+	}
+
+	target := 24.0
+	off := false
+	rec := &recCL{fakeCL: api}
+	c2, _ := newTestCL(rec)
+	_ = c2.SetClimate(context.Background(), "p1", ClimateChange{Power: &off, Mode: ModeCool, Target: &target})
+	want := map[string]string{"t_power": "0", "t_work_mode": "2", "t_temp": "24"}
+	for k, v := range want {
+		if rec.last[k] != v {
+			t.Errorf("%s = %q, want %q (sent %v)", k, rec.last[k], v, rec.last)
+		}
+	}
+	if err := c2.SetClimate(context.Background(), "p1", ClimateChange{Mode: "hot"}); err == nil {
+		t.Error("unknown mode must fail")
+	}
+
+	comp := NewComposite(NewEWeLink(&fakeEWeLink{}, "ewelink", "x", ""), c2)
+	cls, err := comp.Climates(context.Background())
+	if err != nil || len(cls) != 1 || cls[0].ID != "1:p1" {
+		t.Fatalf("composite climates = %+v, %v", cls, err)
+	}
+	if err := comp.SetClimate(context.Background(), "0:p1", ClimateChange{Mode: ModeCool}); err == nil {
+		t.Error("part without climates must fail")
+	}
+}
+
+// recCL records the properties of the last command.
+type recCL struct {
+	*fakeCL
+	last map[string]string
+}
+
+func (r *recCL) SetProperties(ctx context.Context, puid string, p map[string]string) error {
+	r.last = p
+	return nil
+}
