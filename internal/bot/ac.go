@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
-	"sync"
 
 	tgbotapi "github.com/go-telegram-bot-api/telegram-bot-api/v5"
 
@@ -149,6 +148,22 @@ func acKeyboard(homeID, ref string, d acDraft) tgbotapi.InlineKeyboardMarkup {
 	data := func(op string) string {
 		return callbackACPrefix + homeID + "|" + ref + "|" + d.encode() + "|" + op
 	}
+	rows := append(acDraftRows(d, data),
+		tgbotapi.NewInlineKeyboardRow(
+			tgbotapi.NewInlineKeyboardButtonData("✅ Отправить", data("s")),
+			tgbotapi.NewInlineKeyboardButtonData("↩️ Как сейчас", data("x")),
+		),
+		tgbotapi.NewInlineKeyboardRow(
+			tgbotapi.NewInlineKeyboardButtonData("← К пульту", callbackHomeSwitchPrefix+homeID+"|"),
+			tgbotapi.NewInlineKeyboardButtonData("🔄 Обновить", data("r")),
+		),
+	)
+	return tgbotapi.NewInlineKeyboardMarkup(rows...)
+}
+
+// acDraftRows are the power, mode and set point rows of a draft editor;
+// data builds the callback data of an op (see editDraft, "e" = type).
+func acDraftRows(d acDraft, data func(op string) string) [][]tgbotapi.InlineKeyboardButton {
 	mark := func(sel bool, s string) string {
 		if sel {
 			return "✓" + s
@@ -173,17 +188,7 @@ func acKeyboard(homeID, ref string, d acDraft) tgbotapi.InlineKeyboardMarkup {
 	if float64(d.Target+1) <= acLimits.Max {
 		temp = append(temp, tgbotapi.NewInlineKeyboardButtonData("+ 1°", data("t+")))
 	}
-	rows = append(rows, temp,
-		tgbotapi.NewInlineKeyboardRow(
-			tgbotapi.NewInlineKeyboardButtonData("✅ Отправить", data("s")),
-			tgbotapi.NewInlineKeyboardButtonData("↩️ Как сейчас", data("x")),
-		),
-		tgbotapi.NewInlineKeyboardRow(
-			tgbotapi.NewInlineKeyboardButtonData("← К пульту", callbackHomeSwitchPrefix+homeID+"|"),
-			tgbotapi.NewInlineKeyboardButtonData("🔄 Обновить", data("r")),
-		),
-	)
-	return tgbotapi.NewInlineKeyboardMarkup(rows...)
+	return append(rows, temp)
 }
 
 // openACData is the callback data of the light-panel button that opens the
@@ -334,31 +339,25 @@ func (b *Bot) editACPanel(chatID int64, msgID int, homeID, ref, state string, d 
 	}
 }
 
-// tempPrompt is a "type the temperature" request waiting for a reply.
-type tempPrompt struct {
-	panelID     int
-	homeID, ref string
-	state       string
-	draft       acDraft
+func (b *Bot) askTemperature(chatID int64, panelID int, homeID, ref, state string, d acDraft) {
+	b.ask(chatID, panelID, homeID, tempQuestion(), "например, 24", func(m *tgbotapi.Message) bool {
+		t, ok := parseTemp(m.Text)
+		if !ok {
+			b.reply(m.Chat.ID, tempRetry())
+			return false
+		}
+		d.Target = t
+		b.editACPanel(m.Chat.ID, panelID, homeID, ref, state, d, "")
+		return true
+	})
 }
 
-// tempPrompts: "<chatID>:<promptMsgID>" -> tempPrompt. In memory: after a
-// restart the user just presses ✏️ again.
-var tempPrompts sync.Map
+func tempQuestion() string {
+	return fmt.Sprintf("Введите температуру от %d до %d °C ответом на это сообщение.", int(acLimits.Min), int(acLimits.Max))
+}
 
-func promptKey(chatID int64, msgID int) string { return fmt.Sprintf("%d:%d", chatID, msgID) }
-
-func (b *Bot) askTemperature(chatID int64, panelID int, homeID, ref, state string, d acDraft) {
-	msg := tgbotapi.NewMessage(chatID, fmt.Sprintf(
-		"Введите температуру от %d до %d °C ответом на это сообщение.", int(acLimits.Min), int(acLimits.Max)))
-	msg.ReplyMarkup = tgbotapi.ForceReply{ForceReply: true, Selective: true, InputFieldPlaceholder: "например, 24"}
-	msg.ReplyToMessageID = panelID
-	sent, err := b.api.Send(msg)
-	if err != nil {
-		b.log.Error("ask temperature", "err", b.errText(err))
-		return
-	}
-	tempPrompts.Store(promptKey(chatID, sent.MessageID), tempPrompt{panelID: panelID, homeID: homeID, ref: ref, state: state, draft: d})
+func tempRetry() string {
+	return fmt.Sprintf("Нужно число от %d до %d. Ответьте на сообщение ещё раз.", int(acLimits.Min), int(acLimits.Max))
 }
 
 // parseTemp accepts "24", "24°", "24 °C".
@@ -369,34 +368,4 @@ func parseTemp(s string) (int, bool) {
 		return 0, false
 	}
 	return t, true
-}
-
-// handleTempReply handles a reply to a temperature prompt. It reports
-// whether the message was such a reply.
-func (b *Bot) handleTempReply(m *tgbotapi.Message) bool {
-	if m.ReplyToMessage == nil {
-		return false
-	}
-	key := promptKey(m.Chat.ID, m.ReplyToMessage.MessageID)
-	v, ok := tempPrompts.Load(key)
-	if !ok {
-		return false
-	}
-	p := v.(tempPrompt)
-	if !b.hasHome(m.Chat.ID, p.homeID) {
-		return true
-	}
-	t, ok := parseTemp(m.Text)
-	if !ok {
-		b.reply(m.Chat.ID, fmt.Sprintf("Нужно число от %d до %d. Ответьте на сообщение ещё раз.", int(acLimits.Min), int(acLimits.Max)))
-		return true
-	}
-	tempPrompts.Delete(key)
-	p.draft.Target = t
-	b.editACPanel(m.Chat.ID, p.panelID, p.homeID, p.ref, p.state, p.draft, "")
-	// Tidy up: the prompt is ours; deleting the user's reply needs admin
-	// rights in groups and may fail, which is fine.
-	_, _ = b.api.Request(tgbotapi.NewDeleteMessage(m.Chat.ID, m.ReplyToMessage.MessageID))
-	_, _ = b.api.Request(tgbotapi.NewDeleteMessage(m.Chat.ID, m.MessageID))
-	return true
 }

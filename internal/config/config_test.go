@@ -37,3 +37,13 @@ func TestValidateBot(t *testing.T) {
 		t.Fatal("expected error for empty TELEGRAM_BOT_TOKEN")
 	}
 }
+
+func TestParsePairs(t *testing.T) {
+	got, err := parsePairs(" tuya-1=Europe/Belgrade , aqara=Europe/Moscow,")
+	if err != nil || got["tuya-1"] != "Europe/Belgrade" || got["aqara"] != "Europe/Moscow" || len(got) != 2 {
+		t.Fatalf("parsePairs = %v, %v", got, err)
+	}
+	if _, err := parsePairs("broken"); err == nil {
+		t.Error("expected error")
+	}
+}

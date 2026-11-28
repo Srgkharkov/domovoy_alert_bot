@@ -22,7 +22,10 @@ type Config struct {
 	ConnectLife ConnectLife
 	Alerts      Alerts
 	DataDir     string // directory for persistent state (Aqara tokens)
-	LogLevel    string // debug | info | warn | error
+	// HomeTimezones: home ID -> IANA zone for scenarios (HOME_TIMEZONES);
+	// other homes use the process time zone (TZ).
+	HomeTimezones map[string]string
+	LogLevel      string // debug | info | warn | error
 }
 
 // Alerts configures sensor notifications.
@@ -121,6 +124,11 @@ func Load() (*Config, error) {
 		return nil, fmt.Errorf("TUYA_HOME_IDS: %w", err)
 	}
 
+	homeTZ, err := parsePairs(os.Getenv("HOME_TIMEZONES"))
+	if err != nil {
+		return nil, fmt.Errorf("HOME_TIMEZONES: %w", err)
+	}
+
 	return &Config{
 		Telegram: Telegram{
 			Token:          os.Getenv("TELEGRAM_BOT_TOKEN"),
@@ -160,8 +168,9 @@ func Load() (*Config, error) {
 			PushListenAddr: getenv("PUSH_LISTEN_ADDR", ":8080"),
 			PushSecret:     os.Getenv("PUSH_SECRET"),
 		},
-		DataDir:  getenv("DATA_DIR", "./data"),
-		LogLevel: getenv("LOG_LEVEL", "info"),
+		DataDir:       getenv("DATA_DIR", "./data"),
+		HomeTimezones: homeTZ,
+		LogLevel:      getenv("LOG_LEVEL", "info"),
 	}, nil
 }
 
@@ -204,6 +213,23 @@ func getenv(key, def string) string {
 		return v
 	}
 	return def
+}
+
+// parsePairs parses "a=x,b=y".
+func parsePairs(s string) (map[string]string, error) {
+	out := map[string]string{}
+	for _, part := range strings.Split(s, ",") {
+		part = strings.TrimSpace(part)
+		if part == "" {
+			continue
+		}
+		k, v, ok := strings.Cut(part, "=")
+		if !ok || strings.TrimSpace(k) == "" || strings.TrimSpace(v) == "" {
+			return nil, fmt.Errorf("expected key=value, got %q", part)
+		}
+		out[strings.TrimSpace(k)] = strings.TrimSpace(v)
+	}
+	return out, nil
 }
 
 func parseInt64List(s string) ([]int64, error) {

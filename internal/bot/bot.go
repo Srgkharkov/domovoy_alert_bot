@@ -15,6 +15,7 @@ import (
 
 	"github.com/srgkharkov/domovoy_alert_bot/internal/aqara"
 	"github.com/srgkharkov/domovoy_alert_bot/internal/home"
+	"github.com/srgkharkov/domovoy_alert_bot/internal/schedule"
 )
 
 // connectAttempts is how many times New retries getMe on network errors.
@@ -45,6 +46,11 @@ type Bot struct {
 	jobs     sync.Map // job ID -> *retryJob (commands retried in background)
 
 	retryEvery, retryFor time.Duration
+
+	// Scenarios (optional, see EnableSchedule).
+	sched  *schedule.Store
+	locs   map[string]*time.Location
+	defLoc *time.Location
 
 	// Access requests (optional, see EnableAccessRequests). Updates are
 	// handled sequentially, so pending maps need no locking.
@@ -148,6 +154,10 @@ func (b *Bot) Run(ctx context.Context) error {
 		b.log.Warn("set commands menu", "err", b.errText(err))
 	}
 
+	if b.sched != nil {
+		go b.runScheduler(ctx)
+	}
+
 	u := tgbotapi.NewUpdate(0)
 	u.Timeout = 60
 	updates := b.api.GetUpdatesChan(u)
@@ -172,8 +182,8 @@ func (b *Bot) handleUpdate(ctx context.Context, upd tgbotapi.Update) {
 
 	switch {
 	case upd.Message != nil && !upd.Message.IsCommand() && upd.Message.ReplyToMessage != nil &&
-		b.isAllowed(upd.Message.Chat.ID) && b.handleTempReply(upd.Message):
-		// A typed temperature for the AC settings panel.
+		b.isAllowed(upd.Message.Chat.ID) && b.handlePromptReply(upd.Message):
+		// A typed value (temperature, time) answering a bot prompt.
 	case upd.Message != nil && upd.Message.IsCommand():
 		b.handleCommand(ctx, upd.Message)
 	case upd.Message != nil && upd.Message.Chat.IsPrivate() && !b.isAllowed(upd.Message.Chat.ID):

@@ -32,7 +32,12 @@ import (
 	"github.com/srgkharkov/domovoy_alert_bot/internal/connectlife"
 	"github.com/srgkharkov/domovoy_alert_bot/internal/ewelink"
 	homepkg "github.com/srgkharkov/domovoy_alert_bot/internal/home"
+	"github.com/srgkharkov/domovoy_alert_bot/internal/schedule"
 	"github.com/srgkharkov/domovoy_alert_bot/internal/tuya"
+
+	// Time zone data built in: scenarios use home time zones even if the
+	// image has no zoneinfo.
+	_ "time/tzdata"
 )
 
 // version is set at build time: -ldflags "-X main.version=..."
@@ -136,6 +141,9 @@ func run(args []string) error {
 	if err != nil {
 		return fmt.Errorf("telegram: %w", err)
 	}
+	if err := enableSchedule(b, cfg, log); err != nil {
+		return err
+	}
 	if cfg.Telegram.AdminChatID != 0 {
 		access, err := bot.OpenAccessStore(filepath.Join(cfg.DataDir, "access.json"))
 		if err != nil {
@@ -159,6 +167,25 @@ func run(args []string) error {
 
 	log.Info("domovoy started", "version", version, "alert_chats", len(cfg.Alerts.ChatIDs))
 	return b.Run(ctx)
+}
+
+// enableSchedule loads scenarios and home time zones.
+func enableSchedule(b *bot.Bot, cfg *config.Config, log *slog.Logger) error {
+	store, err := schedule.Open(filepath.Join(cfg.DataDir, "scenarios.json"))
+	if err != nil {
+		return fmt.Errorf("scenarios: %w", err)
+	}
+	locs := map[string]*time.Location{}
+	for homeID, name := range cfg.HomeTimezones {
+		loc, err := time.LoadLocation(name)
+		if err != nil {
+			return fmt.Errorf("HOME_TIMEZONES %s=%s: %w", homeID, name, err)
+		}
+		locs[homeID] = loc
+	}
+	b.EnableSchedule(store, locs, time.Local)
+	log.Info("schedule enabled", "scenarios", len(store.List("")), "zones", len(locs))
+	return nil
 }
 
 // tuyaHomes builds Tuya homes; names come from the API, with a fallback so a
