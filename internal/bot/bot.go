@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log/slog"
 	"strings"
+	"sync"
 	"time"
 
 	tgbotapi "github.com/go-telegram-bot-api/telegram-bot-api/v5"
@@ -39,6 +40,8 @@ type Bot struct {
 	allowed map[int64]bool // config chats, bound to the Aqara home
 	log     *slog.Logger
 	redact  *strings.Replacer
+
+	inflight sync.Map // "<homeID>|<switchID>" -> toggle running in background
 
 	// Access requests (optional, see EnableAccessRequests). Updates are
 	// handled sequentially, so pending maps need no locking.

@@ -2,6 +2,7 @@ package bot
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -66,7 +67,13 @@ func homeLightKeyboard(homeID string, switches []home.Switch) tgbotapi.InlineKey
 	return tgbotapi.NewInlineKeyboardMarkup(rows...)
 }
 
-// handleHomeSwitchCallback toggles a switch and redraws the panel in place.
+// switchTimeout bounds a background toggle, including verification and a
+// re-send for flaky clouds (ConnectLife: 2 × 15 s).
+const switchTimeout = 90 * time.Second
+
+// handleHomeSwitchCallback toggles a switch. The command runs in the
+// background: some clouds need tens of seconds to confirm, and the update
+// loop must not stall. The panel shows "⏳" first, then the outcome.
 func (b *Bot) handleHomeSwitchCallback(ctx context.Context, q *tgbotapi.CallbackQuery) {
 	chatID, msgID := q.Message.Chat.ID, q.Message.MessageID
 	homeID, switchID, ok := strings.Cut(strings.TrimPrefix(q.Data, callbackHomeSwitchPrefix), "|")
@@ -87,40 +94,76 @@ func (b *Bot) handleHomeSwitchCallback(ctx context.Context, q *tgbotapi.Callback
 		b.log.Error("load switches", "home", homeID, "err", err)
 		return
 	}
-
-	footer := ""
 	if switchID == "" {
 		b.answerCallback(q.ID, "🔄")
-	} else {
-		// Toggle relative to the fresh state: the panel may be stale.
-		idx := -1
-		for i, s := range switches {
-			if s.ID == switchID {
-				idx = i
-			}
-		}
-		if idx < 0 {
-			b.answerCallback(q.ID, "⚠️ Устройство не в сети")
-			return
-		}
-		turnOn := !switches[idx].On
-		b.log.Info("switch", "home", homeID, "id", switchID, "on", turnOn, "chat", chatID, "user", q.From.UserName)
-		if err := sw.SetSwitch(ctx, switchID, turnOn); err != nil {
-			b.answerCallback(q.ID, "⚠️ Не удалось переключить")
-			b.log.Error("set switch", "home", homeID, "id", switchID, "err", err)
-			return
-		}
-		b.answerCallback(q.ID, "✅ Готово")
-		// The cloud may report the old value for a moment; trust what we wrote.
-		switches[idx].On = turnOn
-		verb := "выключил(а)"
-		if turnOn {
-			verb = "включил(а)"
-		}
-		footer = fmt.Sprintf("%s %s %s: %s", time.Now().Format("15:04"), displayName(q.From), verb, switches[idx].Label)
+		b.editHomeLight(chatID, msgID, h, switches, "")
+		return
 	}
 
-	edit := tgbotapi.NewEditMessageTextAndMarkup(chatID, msgID, homeLightText(h.Name(), footer), homeLightKeyboard(homeID, switches))
+	idx := -1
+	for i, s := range switches {
+		if s.ID == switchID {
+			idx = i
+		}
+	}
+	if idx < 0 {
+		b.answerCallback(q.ID, "⚠️ Устройство не в сети")
+		return
+	}
+	key := homeID + "|" + switchID
+	if _, busy := b.inflight.LoadOrStore(key, true); busy {
+		b.answerCallback(q.ID, "⏳ Команда уже выполняется")
+		return
+	}
+
+	turnOn := !switches[idx].On
+	label := switches[idx].Label
+	who := displayName(q.From)
+	verb, verbing := "выключил(а)", "выключает"
+	if turnOn {
+		verb, verbing = "включил(а)", "включает"
+	}
+	b.log.Info("switch", "home", homeID, "id", switchID, "on", turnOn, "chat", chatID, "user", q.From.UserName)
+	b.answerCallback(q.ID, "⏳ Отправляю команду")
+	b.editHomeLight(chatID, msgID, h, switches, fmt.Sprintf("%s %s %s: %s ⏳", time.Now().Format("15:04"), who, verbing, label))
+
+	go func() {
+		defer b.inflight.Delete(key)
+		bg, cancel := context.WithTimeout(context.Background(), switchTimeout)
+		defer cancel()
+
+		err := sw.SetSwitch(bg, switchID, turnOn)
+		var footer string
+		switch {
+		case err == nil:
+			footer = fmt.Sprintf("%s %s %s: %s ✅", time.Now().Format("15:04"), who, verb, label)
+		case errors.Is(err, home.ErrNotConfirmed):
+			footer = fmt.Sprintf("%s ⚠️ %s: команда отправлена дважды, но устройство не подтвердило. Попробуйте позже.", time.Now().Format("15:04"), label)
+		default:
+			footer = fmt.Sprintf("%s ⚠️ Не удалось переключить: %s", time.Now().Format("15:04"), label)
+		}
+		if err != nil {
+			b.log.Error("set switch", "home", homeID, "id", switchID, "err", err)
+		}
+
+		fresh, ferr := sw.Switches(bg)
+		if ferr != nil {
+			fresh = switches
+		}
+		if err == nil {
+			// The cloud may report the old value for a moment; trust the result.
+			for i := range fresh {
+				if fresh[i].ID == switchID {
+					fresh[i].On = turnOn
+				}
+			}
+		}
+		b.editHomeLight(chatID, msgID, h, fresh, footer)
+	}()
+}
+
+func (b *Bot) editHomeLight(chatID int64, msgID int, h home.Home, switches []home.Switch, footer string) {
+	edit := tgbotapi.NewEditMessageTextAndMarkup(chatID, msgID, homeLightText(h.Name(), footer), homeLightKeyboard(h.ID(), switches))
 	if _, err := b.api.Send(edit); err != nil && !strings.Contains(err.Error(), "message is not modified") {
 		b.log.Error("edit light panel", "err", b.errText(err))
 	}

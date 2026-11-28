@@ -19,6 +19,7 @@
 | `internal/aqara` | Клиент Aqara Open API v3. Ничего не знает о Telegram. |
 | `internal/tuya` | Клиент Tuya Cloud Open API: подпись HMAC-SHA256, токен (simple mode), дома, устройства, спецификации DP. |
 | `internal/ewelink` | Клиент eWeLink (CoolKit) API v2: OAuth2 (код → токен), обновление токена, дома, устройства, `params`. |
+| `internal/connectlife` | Клиент ConnectLife (Hisense): вход по паролю Gigya → JWT → OAuth, подписанные запросы к шлюзу HijuConn. |
 | `internal/home` | Интерфейс `Home` (устройства, показания) и адаптеры Aqara и Tuya. Команды `/devices`, `/status` работают через него. |
 | `internal/bot` | Логика Telegram. От Aqara зависит только через интерфейс `SmartHome`, поэтому его можно тестировать с подменой. |
 
@@ -74,12 +75,25 @@ eWeLink возвращает браузер на `/ewelink/oauth?code&region&sta
 | `GET /v2/device/thing?num=0` | устройства с `params` (`switch`, `switches`, температура…) |
 | `POST /v2/device/thing/status` | изменить `params` устройства |
 
+## ConnectLife
+
+Вход: `accounts.eu1.gigya.com/accounts.login` (email, пароль) → `accounts.getJWT` → `oauth.hijuconn.com/oauth/authorize`
+(код) → `/oauth/token` (токены в памяти, после рестарта — новый вход). Запросы к `clife-eu-gateway.hijuconn.com`
+содержат `accessToken`, ключи приложения, `randStr`, `timeStamp` и `sign` = base64(RSA-PKCS1v15(sha256(отсортированные
+`k=v&…` + суффикс))). Устройства — `GET /clife-svc/pu/get_device_status_list`, команды — `POST /device/pu/property/set`
+(`t_power`, `t_temp`, `t_work_mode`), комнатная температура — `f_temp_in`.
+
+Облако часто отвечает «офлайн» и подтверждает команды, которые устройство не выполнило. Поэтому адаптер
+перечитывает список (до 3 раз с паузой 3 с), а `SetSwitch` проверяет состояние через 15 с и повторяет команду один раз
+(`home.ErrNotConfirmed`, если так и не выполнилась). Пульт выполняет переключение в фоне и показывает «⏳», затем итог.
+
 ## Несколько домов
 
 У каждого дома ID (`aqara`, `tuya-<home_id>`) и название. Чат может иметь доступ к нескольким домам;
 тогда `/devices` и `/status` сначала показывают кнопки выбора дома (`home:<cmd>:<homeID>`).
-Один дом может обслуживаться несколькими облаками: `home.Composite` объединяет, например, Tuya (датчики, счётчик)
-и eWeLink (реле) в доме «Викендица» — устройства, показания и выключатели складываются.
+Один дом может обслуживаться несколькими облаками: `home.Composite` объединяет, например, Tuya (датчики, счётчик),
+eWeLink (реле) и ConnectLife (кондиционер) в доме «Викендица» — устройства, показания и выключатели складываются.
+Если одно облако не отвечает, остальные части дома продолжают работать, а в `/devices` появляется строка «⚠️ <облако>».
 
 Пульт `/light` работает для дома Aqara (`light.go`, имена каналов Aqara) и для домов, реализующих `home.Switcher`
 (`light_home.go`, callback `hs:<homeID>|<switchID>`; у составного дома ID выключателя — `<часть>:<id>`).

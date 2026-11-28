@@ -29,6 +29,7 @@ import (
 	"github.com/srgkharkov/domovoy_alert_bot/internal/aqara"
 	"github.com/srgkharkov/domovoy_alert_bot/internal/bot"
 	"github.com/srgkharkov/domovoy_alert_bot/internal/config"
+	"github.com/srgkharkov/domovoy_alert_bot/internal/connectlife"
 	"github.com/srgkharkov/domovoy_alert_bot/internal/ewelink"
 	homepkg "github.com/srgkharkov/domovoy_alert_bot/internal/home"
 	"github.com/srgkharkov/domovoy_alert_bot/internal/tuya"
@@ -94,8 +95,16 @@ func run(args []string) error {
 					return err
 				}
 			}
+			// One cloud failing must not hide the others.
 			if cfg.EWeLink.Enabled() {
-				return runCheckEWeLink(ctx, newEWeLinkClient(cfg))
+				if err := runCheckEWeLink(ctx, newEWeLinkClient(cfg)); err != nil {
+					fmt.Println("\neWeLink: ошибка:", err)
+				}
+			}
+			if cfg.ConnectLife.Enabled() {
+				if err := runCheckConnectLife(ctx, connectlife.NewClient(cfg.ConnectLife.Username, cfg.ConnectLife.Password)); err != nil {
+					fmt.Println("\nConnectLife: ошибка:", err)
+				}
 			}
 			return nil
 		default:
@@ -112,6 +121,10 @@ func run(args []string) error {
 	}
 	if cfg.EWeLink.Enabled() {
 		homes = withEWeLink(ctx, homes, newEWeLinkClient(cfg), cfg.EWeLink, log)
+	}
+	if cfg.ConnectLife.Enabled() {
+		cl := connectlife.NewClient(cfg.ConnectLife.Username, cfg.ConnectLife.Password)
+		homes = mergeHome(homes, cfg.ConnectLife.HomeID, homepkg.NewConnectLife(cl, "connectlife", "ConnectLife"), log)
 	}
 	b, err := bot.New(ctx, bot.Options{
 		Token:          cfg.Telegram.Token,
@@ -201,18 +214,21 @@ func withEWeLink(ctx context.Context, homes []homepkg.Home, c *ewelink.Client, c
 			return homes
 		}
 	}
-	part := homepkg.NewEWeLink(c, "ewelink", name, familyID)
-	if cfg.HomeID == "" {
+	return mergeHome(homes, cfg.HomeID, homepkg.NewEWeLink(c, "ewelink", name, familyID), log)
+}
+
+// mergeHome adds part to the home homeID, or as a separate home if homeID
+// is empty or unknown.
+func mergeHome(homes []homepkg.Home, homeID string, part homepkg.Home, log *slog.Logger) []homepkg.Home {
+	if homeID == "" {
 		return append(homes, part)
 	}
-	for i, h := range homes {
-		if h.ID() == cfg.HomeID {
-			homes[i] = homepkg.NewComposite(h, part)
-			return homes
-		}
+	merged, ok := homepkg.Merge(homes, homeID, part)
+	if !ok {
+		log.Error("home to merge into not found, added separately", "home", homeID, "part", part.ID())
+		return append(homes, part)
 	}
-	log.Error("EWELINK_HOME not found, eWeLink added as a separate home", "home", cfg.HomeID)
-	return append(homes, part)
+	return merged
 }
 
 func runEWeLink(ctx context.Context, c *ewelink.Client, args []string) error {
@@ -267,6 +283,28 @@ func runCheckEWeLink(ctx context.Context, c *ewelink.Client) error {
 			case "switch", "switches", "power", "voltage", "current", "temperature", "humidity",
 				"currentTemperature", "currentHumidity", "battery":
 				fmt.Printf("       %s = %v\n", k, v)
+			}
+		}
+	}
+	return nil
+}
+
+// runCheckConnectLife prints ConnectLife appliances and key properties.
+func runCheckConnectLife(ctx context.Context, c *connectlife.Client) error {
+	list, err := c.Appliances(ctx)
+	if err != nil {
+		return err
+	}
+	fmt.Printf("\nConnectLife: устройств %d\n", len(list))
+	for _, a := range list {
+		status := "🟢"
+		if !a.Online() {
+			status = "🔴"
+		}
+		fmt.Printf("  %s %-30s тип %s  %s\n", status, a.Name, a.TypeCode, a.FeatureName)
+		for _, k := range []string{"t_power", "t_temp", "f_temp_in", "t_work_mode", "t_fan_speed"} {
+			if v, ok := a.Status[k]; ok {
+				fmt.Printf("       %s = %s\n", k, v)
 			}
 		}
 	}

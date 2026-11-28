@@ -15,13 +15,14 @@ import (
 
 // Config is the full application configuration.
 type Config struct {
-	Telegram Telegram
-	Aqara    Aqara
-	Tuya     Tuya
-	EWeLink  EWeLink
-	Alerts   Alerts
-	DataDir  string // directory for persistent state (Aqara tokens)
-	LogLevel string // debug | info | warn | error
+	Telegram    Telegram
+	Aqara       Aqara
+	Tuya        Tuya
+	EWeLink     EWeLink
+	ConnectLife ConnectLife
+	Alerts      Alerts
+	DataDir     string // directory for persistent state (Aqara tokens)
+	LogLevel    string // debug | info | warn | error
 }
 
 // Alerts configures sensor notifications.
@@ -72,6 +73,16 @@ type EWeLink struct {
 	// empty = a separate home named after Family.
 	HomeID string
 }
+
+// ConnectLife holds Hisense ConnectLife account settings. Disabled if Username is empty.
+type ConnectLife struct {
+	Username string
+	Password string
+	HomeID   string // merge appliances into this home (e.g. "tuya-123"); empty = separate home
+}
+
+// Enabled reports whether ConnectLife is configured.
+func (c ConnectLife) Enabled() bool { return c.Username != "" }
 
 // Enabled reports whether eWeLink is configured.
 func (e EWeLink) Enabled() bool { return e.AppID != "" }
@@ -137,6 +148,11 @@ func Load() (*Config, error) {
 			RedirectURL: os.Getenv("EWELINK_REDIRECT_URL"),
 			Family:      os.Getenv("EWELINK_FAMILY"),
 			HomeID:      os.Getenv("EWELINK_HOME"),
+		},
+		ConnectLife: ConnectLife{
+			Username: os.Getenv("CONNECTLIFE_USERNAME"),
+			Password: os.Getenv("CONNECTLIFE_PASSWORD"),
+			HomeID:   os.Getenv("CONNECTLIFE_HOME"),
 		},
 		Alerts: Alerts{
 			ChatIDs:        alertChats,
