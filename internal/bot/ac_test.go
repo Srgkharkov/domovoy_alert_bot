@@ -9,65 +9,105 @@ import (
 
 var testAC = home.Climate{
 	ID: "2:pu000098650051000200030003000001781273a76a70", Name: "Кондиционер", Online: true,
-	On: true, Mode: home.ModeHeat, Target: 30, Room: 21, HasRoom: true, Min: 16, Max: 32,
+	On: true, Mode: home.ModeHeat, Target: 29, Room: 21, HasRoom: true, Min: 16, Max: 32,
 }
 
-func TestACKeyboardFitsCallbackLimit(t *testing.T) {
-	kb := acKeyboard("tuya-123456789", testAC)
-	var ops []string
+func TestDraftEncoding(t *testing.T) {
+	for _, d := range []acDraft{
+		{On: true, Mode: home.ModeHeat, Target: 32},
+		{On: false, Mode: home.ModeCool, Target: 16},
+		{On: true, Mode: "", Target: 24},
+	} {
+		got, ok := decodeDraft(d.encode())
+		if !ok || got != d {
+			t.Errorf("round trip %+v -> %q -> %+v", d, d.encode(), got)
+		}
+	}
+	for _, bad := range []string{"", "1h", "2h20", "1z20", "1hxx"} {
+		if _, ok := decodeDraft(bad); ok {
+			t.Errorf("decodeDraft(%q) must fail", bad)
+		}
+	}
+}
+
+func TestEditDraft(t *testing.T) {
+	d := draftOf(testAC)                                  // on, heat, 29
+	for _, op := range []string{"t+", "t+", "t+", "t+"} { // capped at 32
+		d, _ = editDraft(d, op)
+	}
+	d, _ = editDraft(d, "p0")
+	d, _ = editDraft(d, "mc")
+	if d != (acDraft{On: false, Mode: home.ModeCool, Target: 32}) {
+		t.Fatalf("draft = %+v", d)
+	}
+	for _, op := range []string{"s", "e", "r", "mz", "zz"} {
+		if _, ok := editDraft(d, op); ok {
+			t.Errorf("%q is not a draft edit", op)
+		}
+	}
+	if got := d.describe(); got != "⚫ выключить · ❄️ холод · 32 °C" {
+		t.Errorf("describe = %q", got)
+	}
+	ch := d.change()
+	if *ch.Power || ch.Mode != home.ModeCool || *ch.Target != 32 {
+		t.Errorf("change = %+v", ch)
+	}
+}
+
+func TestACKeyboard(t *testing.T) {
+	d := acDraft{On: true, Mode: home.ModeHeat, Target: 32}
+	kb := acKeyboard("tuya-123456789", climateRef(testAC.ID), d)
+	var texts []string
 	for _, row := range kb.InlineKeyboard {
 		for _, btn := range row {
 			if len(*btn.CallbackData) > 64 {
 				t.Errorf("callback data too long (%d): %s", len(*btn.CallbackData), *btn.CallbackData)
 			}
-			ops = append(ops, btn.Text)
+			texts = append(texts, btn.Text)
 		}
 	}
-	got := strings.Join(ops, " | ")
-	// 30 °C is below the 32 °C maximum: both buttons; current mode is checked.
-	if !strings.Contains(got, "+ 1° (31)") || !strings.Contains(got, "− 1° (29)") || !strings.Contains(got, "✓🔥") || !strings.Contains(got, "⏻ Выключить") {
-		t.Errorf("buttons: %s", got)
+	got := strings.Join(texts, " | ")
+	for _, want := range []string{"✓🟢 Вкл", "⚫ Выкл", "✓🔥", "− 1°", "✏️ 32 °C", "✅ Отправить", "← К пульту"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("missing %q in %s", want, got)
+		}
 	}
-	ls := homeLightKeyboard("tuya-123456789", []home.Switch{{ID: testAC.ID, Label: "x"}})
-	if d := *ls.InlineKeyboard[0][0].CallbackData; len(d) > 64 {
-		t.Errorf("light callback too long: %s", d)
+	if strings.Contains(got, "+ 1°") {
+		t.Errorf("no +1 at the maximum: %s", got)
+	}
+
+	light := homeLightKeyboard("tuya-123456789", []home.Switch{{ID: testAC.ID, Label: "🔥 Кондиционер", Settings: true}})
+	btn := light.InlineKeyboard[0][0]
+	if !strings.HasSuffix(btn.Text, "⚙️") || *btn.CallbackData != openACData("tuya-123456789", testAC.ID) || len(*btn.CallbackData) > 64 {
+		t.Errorf("light AC button: %q %q", btn.Text, *btn.CallbackData)
 	}
 }
 
-func TestParseACOp(t *testing.T) {
-	ch, ok := parseACOp("p0", testAC)
-	if !ok || ch.Power == nil || *ch.Power || ch.Describe() != "выключить" {
-		t.Errorf("p0: %+v", ch)
-	}
-	ch, ok = parseACOp("mcool", testAC)
-	if !ok || ch.Mode != home.ModeCool || ch.Describe() != "режим ❄️ холод" {
-		t.Errorf("mcool: %+v", ch)
-	}
-	ch, ok = parseACOp("t24", testAC)
-	if !ok || *ch.Target != 24 || ch.Describe() != "24 °C" {
-		t.Errorf("t24: %+v", ch)
-	}
-	if _, ok := parseACOp("t32", testAC); !ok {
-		t.Error("t32 must be accepted")
-	}
-	for _, bad := range []string{"t33", "t15", "tx", "mhot", "zz"} {
-		if _, ok := parseACOp(bad, testAC); ok {
-			t.Errorf("%q must be rejected", bad)
-		}
-	}
-	after := applyChange(testAC, ch)
-	if after.Target != 24 || after.Mode != home.ModeHeat {
-		t.Errorf("applyChange: %+v", after)
-	}
-}
-
-func TestACText(t *testing.T) {
+func TestACTextAndState(t *testing.T) {
 	off := testAC
 	off.On, off.Online = false, false
-	got := acText("Викендица", off, "⏳ x")
-	for _, want := range []string{"🔥 Кондиционер — Викендица", "⚫ выключен", "нет связи", "🔥 тепло", "30 °C", "в комнате 21 °C", "⏳ x"} {
-		if !strings.Contains(got, want) {
-			t.Errorf("missing %q in %q", want, got)
+	state := acStateText("Викендица", off)
+	text := acText(state, acDraft{On: true, Mode: home.ModeHeat, Target: 32}, "⏳ x")
+	for _, want := range []string{"🔥 Кондиционер — Викендица", "Сейчас: ⚫ выключен · 🔥 тепло · 29 °C · в комнате 21 °C",
+		"нет связи", draftHeader, "🟢 включить · 🔥 тепло · 32 °C", "⏳ x"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("missing %q in %q", want, text)
+		}
+	}
+	if stateFromText(text) != state {
+		t.Errorf("stateFromText = %q", stateFromText(text))
+	}
+}
+
+func TestParseTemp(t *testing.T) {
+	for in, want := range map[string]int{"24": 24, " 32 ": 32, "18°": 18, "20 °C": 20, "21 С": 21} {
+		if got, ok := parseTemp(in); !ok || got != want {
+			t.Errorf("parseTemp(%q) = %d, %v", in, got, ok)
+		}
+	}
+	for _, bad := range []string{"33", "15", "abc", ""} {
+		if _, ok := parseTemp(bad); ok {
+			t.Errorf("parseTemp(%q) must fail", bad)
 		}
 	}
 }

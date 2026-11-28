@@ -121,8 +121,11 @@ type jobSpec struct {
 	msgID  int
 	key    string // inflight key, released when the job ends
 	device string // e.g. "🔥 Кондиционер"
-	action string // e.g. "выключить 🔥 Кондиционер" (cancel button)
-	done   string // footer on success, without time
+	// action describes the command, e.g. "выключить 🔥 Кондиционер" (cancel
+	// button, messages); done is the footer on success, without time. Both
+	// are called when needed: a batched command may change while it runs.
+	action func() string
+	done   func() string
 	// attempt runs the command once.
 	attempt func(ctx context.Context) error
 	// render redraws the panel with a footer; confirmed is true after success.
@@ -136,7 +139,7 @@ func (b *Bot) runJob(s jobSpec) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
-	job := &retryJob{homeID: s.homeID, chatID: s.chatID, msgID: s.msgID, label: s.action, cancel: cancel}
+	job := &retryJob{homeID: s.homeID, chatID: s.chatID, msgID: s.msgID, label: s.action(), cancel: cancel}
 	b.addJob(job)
 	defer b.jobs.Delete(job.id)
 
@@ -145,7 +148,7 @@ func (b *Bot) runJob(s jobSpec) {
 		defer acancel()
 		err := s.attempt(actx)
 		if err != nil {
-			b.log.Warn("command attempt", "home", s.homeID, "action", s.action, "err", err)
+			b.log.Warn("command attempt", "home", s.homeID, "action", s.action(), "err", err)
 		}
 		return err
 	}
@@ -155,20 +158,20 @@ func (b *Bot) runJob(s jobSpec) {
 	}
 	outcome, err := runRetry(ctx, attempt, b.retryEvery, b.retryFor, time.Now, waiting)
 	job.stopped.Store(true)
-	b.log.Info("command finished", "home", s.homeID, "action", s.action, "outcome", outcome, "err", err)
+	b.log.Info("command finished", "home", s.homeID, "action", s.action(), "outcome", outcome, "err", err)
 
 	now := time.Now().Format("15:04")
 	var footer string
 	switch outcome {
 	case retryDone:
-		footer = now + " " + s.done + " ✅"
+		footer = now + " " + s.done() + " ✅"
 	case retryCancelled:
 		by, _ := job.cancelledBy.Load().(string)
-		footer = fmt.Sprintf("%s ✖ %s отменил(а) команду: %s", now, by, s.action)
+		footer = fmt.Sprintf("%s ✖ %s отменил(а) команду: %s", now, by, s.action())
 	case retryTimedOut:
 		footer = fmt.Sprintf("%s ⚠️ %s так и не ответил за %s. Команда не выполнена.", now, s.device, humanDuration(b.retryFor))
 	default:
-		footer = fmt.Sprintf("%s ⚠️ Не удалось выполнить: %s", now, s.action)
+		footer = fmt.Sprintf("%s ⚠️ Не удалось выполнить: %s", now, s.action())
 	}
 	// Fresh context: the job context may be cancelled.
 	rctx, rcancel := context.WithTimeout(context.Background(), switchTimeout)

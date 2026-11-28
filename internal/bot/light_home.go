@@ -59,6 +59,12 @@ func homeLightKeyboard(homeID string, switches []home.Switch) tgbotapi.InlineKey
 		if s.On {
 			icon = "🟡"
 		}
+		if s.Settings {
+			// Air conditioner: open its settings in place.
+			rows = append(rows, tgbotapi.NewInlineKeyboardRow(tgbotapi.NewInlineKeyboardButtonData(
+				icon+" "+s.Label+" ⚙️", openACData(homeID, s.ID))))
+			continue
+		}
 		rows = append(rows, tgbotapi.NewInlineKeyboardRow(tgbotapi.NewInlineKeyboardButtonData(
 			icon+" "+s.Label, callbackHomeSwitchPrefix+homeID+"|"+climateRef(s.ID))))
 	}
@@ -140,7 +146,9 @@ func (b *Bot) runSwitchJob(sw home.Switcher, h home.Home, switchID string, turnO
 	}
 	b.runJob(jobSpec{
 		homeID: h.ID(), chatID: chatID, msgID: msgID, key: key,
-		device: label, action: action, done: fmt.Sprintf("%s %s: %s", who, verb, label),
+		device:  label,
+		action:  func() string { return action },
+		done:    func() string { return fmt.Sprintf("%s %s: %s", who, verb, label) },
 		attempt: func(ctx context.Context) error { return sw.SetSwitch(ctx, switchID, turnOn) },
 		render: func(ctx context.Context, footer string, confirmed bool) {
 			id := ""

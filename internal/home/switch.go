@@ -4,9 +4,12 @@ import "context"
 
 // Switch is one on/off channel (relay, plug, valve) shown on the light panel.
 type Switch struct {
-	ID    string // opaque, unique within the home; fits in Telegram callback data
+	ID    string // opaque, unique within the home
 	Label string
 	On    bool
+	// Settings: the device has more than on/off (an air conditioner); the
+	// panel opens its settings instead of toggling it.
+	Settings bool
 }
 
 // Switcher is implemented by homes whose switches the bot can toggle.

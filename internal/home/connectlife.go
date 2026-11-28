@@ -140,7 +140,7 @@ func (c *ConnectLife) Switches(ctx context.Context) ([]Switch, error) {
 		if !a.Online() {
 			label += " (нет связи)"
 		}
-		out = append(out, Switch{ID: a.PUID, Label: label, On: a.Status["t_power"] == "1"})
+		out = append(out, Switch{ID: a.PUID, Label: label, On: a.Status["t_power"] == "1", Settings: true})
 	}
 	return out, nil
 }
