@@ -7,6 +7,8 @@
 //	domovoy auth exchange <code>    exchange the code for tokens (saved to DATA_DIR)
 //	domovoy check                   list homes, scenes and devices visible to the bot
 //	domovoy read <did> <res>...     read device attribute values, e.g. 3.1.85
+//	domovoy ewelink auth            print the eWeLink sign-in link (token is saved by the bot)
+//	domovoy ewelink exchange <code> <region>  exchange an OAuth code manually
 //	domovoy version                 print version
 package main
 
@@ -27,6 +29,7 @@ import (
 	"github.com/srgkharkov/domovoy_alert_bot/internal/aqara"
 	"github.com/srgkharkov/domovoy_alert_bot/internal/bot"
 	"github.com/srgkharkov/domovoy_alert_bot/internal/config"
+	"github.com/srgkharkov/domovoy_alert_bot/internal/ewelink"
 	homepkg "github.com/srgkharkov/domovoy_alert_bot/internal/home"
 	"github.com/srgkharkov/domovoy_alert_bot/internal/tuya"
 )
@@ -74,6 +77,11 @@ func run(args []string) error {
 				return fmt.Errorf("usage: domovoy read <did> <resourceId>...")
 			}
 			return runRead(ctx, home, args[1], args[2:])
+		case "ewelink":
+			if !cfg.EWeLink.Enabled() {
+				return fmt.Errorf("EWELINK_APP_ID is not set")
+			}
+			return runEWeLink(ctx, newEWeLinkClient(cfg), args[1:])
 		case "check":
 			if err := cfg.ValidateAqara(); err != nil {
 				return err
@@ -82,7 +90,12 @@ func run(args []string) error {
 				return err
 			}
 			if cfg.Tuya.Enabled() {
-				return runCheckTuya(ctx, cfg.Tuya, log)
+				if err := runCheckTuya(ctx, cfg.Tuya, log); err != nil {
+					return err
+				}
+			}
+			if cfg.EWeLink.Enabled() {
+				return runCheckEWeLink(ctx, newEWeLinkClient(cfg))
 			}
 			return nil
 		default:
@@ -119,7 +132,11 @@ func run(args []string) error {
 	go watcher.Run(ctx)
 
 	if cfg.Alerts.PushSecret != "" {
-		go runPushServer(ctx, cfg.Alerts.PushListenAddr, cfg.Alerts.PushSecret, home, watcher, log)
+		extra := map[string]http.Handler{}
+		if cfg.EWeLink.Enabled() {
+			extra["/ewelink/oauth"] = ewelink.OAuthHandler(newEWeLinkClient(cfg), log)
+		}
+		go runPushServer(ctx, cfg.Alerts.PushListenAddr, cfg.Alerts.PushSecret, home, watcher, extra, log)
 	} else {
 		log.Warn("PUSH_SECRET not set: Aqara push disabled, alerts rely on polling", "interval", cfg.Alerts.PollInterval)
 	}
@@ -148,14 +165,84 @@ func tuyaHomes(ctx context.Context, cfg config.Tuya, log *slog.Logger) []homepkg
 	return out
 }
 
+func newEWeLinkClient(cfg *config.Config) *ewelink.Client {
+	return ewelink.NewClient(ewelink.Options{
+		APIURL:      cfg.EWeLink.APIURL,
+		AppID:       cfg.EWeLink.AppID,
+		AppSecret:   cfg.EWeLink.AppSecret,
+		RedirectURL: cfg.EWeLink.RedirectURL,
+	}, filepath.Join(cfg.DataDir, "ewelink_token.json"))
+}
+
+func runEWeLink(ctx context.Context, c *ewelink.Client, args []string) error {
+	if len(args) == 0 {
+		return fmt.Errorf("usage: domovoy ewelink auth | domovoy ewelink exchange <code> <region>")
+	}
+	switch args[0] {
+	case "auth":
+		fmt.Println("Откройте ссылку и войдите в аккаунт eWeLink.")
+		fmt.Println("После входа eWeLink вернёт вас на сайт бота, и бот сохранит токен:")
+		fmt.Println()
+		fmt.Println(c.AuthURL())
+		return nil
+	case "exchange":
+		if len(args) < 3 {
+			return fmt.Errorf("usage: domovoy ewelink exchange <code> <region>")
+		}
+		t, err := c.Exchange(ctx, args[1], args[2])
+		if err != nil {
+			return err
+		}
+		fmt.Printf("Готово. Токен сохранён, действует до %s.\n", t.ExpiresAt.Format("2006-01-02"))
+		return nil
+	default:
+		return fmt.Errorf("unknown ewelink subcommand %q", args[0])
+	}
+}
+
+// runCheckEWeLink prints eWeLink homes and devices with their raw params.
+func runCheckEWeLink(ctx context.Context, c *ewelink.Client) error {
+	families, err := c.Families(ctx)
+	if err != nil {
+		return err
+	}
+	names := map[string]string{}
+	for _, f := range families {
+		names[f.ID] = f.Name
+	}
+	devices, err := c.Devices(ctx, "")
+	if err != nil {
+		return err
+	}
+	fmt.Printf("\neWeLink: домов %d, устройств %d\n", len(families), len(devices))
+	for _, d := range devices {
+		status := "🟢"
+		if !d.Online {
+			status = "🔴"
+		}
+		fmt.Printf("  %s %-30s %-20s дом «%s»\n", status, d.Name, d.Brand+" "+d.Model, names[d.FamilyID])
+		for k, v := range d.Params {
+			switch k {
+			case "switch", "switches", "power", "voltage", "current", "temperature", "humidity",
+				"currentTemperature", "currentHumidity", "battery":
+				fmt.Printf("       %s = %v\n", k, v)
+			}
+		}
+	}
+	return nil
+}
+
 func newTuyaClient(cfg config.Tuya) *tuya.Client {
 	return tuya.NewClient(tuya.Options{BaseURL: cfg.APIURL, AccessID: cfg.AccessID, Secret: cfg.Secret})
 }
 
 // runPushServer serves Aqara Message Push callbacks on /aqara/push/<secret>.
 // TLS is terminated by the reverse proxy (Caddy) in front of the container.
-func runPushServer(ctx context.Context, addr, secret string, home *aqara.Client, w *alert.Watcher, log *slog.Logger) {
+func runPushServer(ctx context.Context, addr, secret string, home *aqara.Client, w *alert.Watcher, extra map[string]http.Handler, log *slog.Logger) {
 	mux := http.NewServeMux()
+	for path, h := range extra {
+		mux.Handle(path, h)
+	}
 	mux.Handle("/aqara/push/"+secret, aqara.PushHandler(home, w.HandleReports, log))
 	mux.HandleFunc("/healthz", func(rw http.ResponseWriter, _ *http.Request) {
 		_, _ = rw.Write([]byte("ok"))

@@ -60,6 +60,22 @@
 Каждый дом получает свой ID: `aqara` и `tuya-<home_id>`. Чаты из `TELEGRAM_ALLOWED_CHAT_IDS` видят только дом Aqara;
 новые чаты администратор при одобрении запроса привязывает к одному дому или ко всем; чат администратора видит все дома.
 
+## 2b. eWeLink / Sonoff (необязательно)
+
+1. Войти на [dev.ewelink.cc](https://dev.ewelink.cc) аккаунтом приложения eWeLink, подать заявку
+   *Individual developers* (My center) и дождаться одобрения.
+2. **Console → Create**: тип OAuth2.0, Redirect URL — `https://<PUBLIC_DOMAIN>/ewelink/oauth`.
+   Новое приложение может появиться в списке не сразу; повторное создание упирается в лимит («max limit»).
+3. App ID, App Secret, Redirect URL → `EWELINK_APP_ID`, `EWELINK_APP_SECRET`, `EWELINK_REDIRECT_URL`;
+   `EWELINK_API_URL` — сервер региона аккаунта (`eu-apia` для Европы и стран СНГ).
+4. Задеплоить бота (нужен работающий `/ewelink/oauth` за Caddy), затем
+   `docker compose run --rm bot ewelink auth` — открыть ссылку, войти в eWeLink.
+   Бот обменяет код на токен сам и покажет «eWeLink подключён». Код живёт недолго, поэтому обмен идёт на сервере.
+5. `docker compose run --rm bot check` покажет дома и устройства eWeLink.
+
+Токен действует 30 дней и обновляется автоматически (refresh token — 60 дней).
+Приложение на dev.ewelink.cc действует год — продлите его в консоли.
+
 ## 3. Авторизация Aqara
 
 Бот работает от имени аккаунта Aqara Home через токен OAuth. Получить его нужно один раз:

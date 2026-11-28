@@ -18,6 +18,7 @@
 | `internal/config` | Настройки из переменных окружения, их проверка. |
 | `internal/aqara` | Клиент Aqara Open API v3. Ничего не знает о Telegram. |
 | `internal/tuya` | Клиент Tuya Cloud Open API: подпись HMAC-SHA256, токен (simple mode), дома, устройства, спецификации DP. |
+| `internal/ewelink` | Клиент eWeLink (CoolKit) API v2: OAuth2 (код → токен), обновление токена, дома, устройства, `params`. |
 | `internal/home` | Интерфейс `Home` (устройства, показания) и адаптеры Aqara и Tuya. Команды `/devices`, `/status` работают через него. |
 | `internal/bot` | Логика Telegram. От Aqara зависит только через интерфейс `SmartHome`, поэтому его можно тестировать с подменой. |
 
@@ -59,6 +60,19 @@ Sign = md5( lower( "Accesstoken=…&Appid=…&Keyid=…&Nonce=…&Time=…" + Ap
 Значения целочисленных DP приходят без запятой: `value / 10^scale`. Коды, которые бот показывает в `/status`:
 `va_temperature`/`temp_current`, `va_humidity`/`humidity_value`, `battery_percentage`, `power_total`/`cur_power`
 (приводится к Вт), `forward_energy_total`/`add_ele` (кВт·ч).
+
+## eWeLink API v2
+
+Вход — OAuth 2.0: ссылка `c2ccdn.coolkit.cc/oauth/index.html?clientId&seq&authorization=base64(HMAC(appSecret, clientId_seq))&redirectUrl&state…`.
+eWeLink возвращает браузер на `/ewelink/oauth?code&region&state`; бот сверяет `state` (HMAC от секрета приложения) и меняет код на токен.
+
+| Endpoint | Для чего |
+|---|---|
+| `POST /v2/user/oauth/token` | код → токены (заголовок `Authorization: Sign base64(HMAC(appSecret, body))`) |
+| `POST /v2/user/refresh` | новая пара токенов по `rt` |
+| `GET /v2/family` | дома |
+| `GET /v2/device/thing?num=0` | устройства с `params` (`switch`, `switches`, температура…) |
+| `POST /v2/device/thing/status` | изменить `params` устройства |
 
 ## Несколько домов
 

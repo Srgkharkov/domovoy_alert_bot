@@ -18,6 +18,7 @@ type Config struct {
 	Telegram Telegram
 	Aqara    Aqara
 	Tuya     Tuya
+	EWeLink  EWeLink
 	Alerts   Alerts
 	DataDir  string // directory for persistent state (Aqara tokens)
 	LogLevel string // debug | info | warn | error
@@ -58,6 +59,20 @@ type Tuya struct {
 	Secret   string
 	HomeIDs  []int64 // Tuya app homes the bot manages
 }
+
+// EWeLink holds eWeLink (dev.ewelink.cc) OAuth app settings. Disabled if AppID is empty.
+type EWeLink struct {
+	APIURL      string // e.g. https://eu-apia.coolkit.cc
+	AppID       string
+	AppSecret   string
+	RedirectURL string // https://<PUBLIC_DOMAIN>/ewelink/oauth
+	// HomeID binds eWeLink devices to an existing home (e.g. "tuya-123"),
+	// so they show up together with that home's devices.
+	HomeID string
+}
+
+// Enabled reports whether eWeLink is configured.
+func (e EWeLink) Enabled() bool { return e.AppID != "" }
 
 // Enabled reports whether Tuya is configured.
 func (t Tuya) Enabled() bool { return t.AccessID != "" }
@@ -113,6 +128,13 @@ func Load() (*Config, error) {
 			Secret:   os.Getenv("TUYA_ACCESS_SECRET"),
 			HomeIDs:  tuyaHomes,
 		},
+		EWeLink: EWeLink{
+			APIURL:      getenv("EWELINK_API_URL", "https://eu-apia.coolkit.cc"),
+			AppID:       os.Getenv("EWELINK_APP_ID"),
+			AppSecret:   os.Getenv("EWELINK_APP_SECRET"),
+			RedirectURL: os.Getenv("EWELINK_REDIRECT_URL"),
+			HomeID:      os.Getenv("EWELINK_HOME"),
+		},
 		Alerts: Alerts{
 			ChatIDs:        alertChats,
 			PollInterval:   poll,
@@ -151,6 +173,9 @@ func (c *Config) ValidateBot() error {
 	}
 	if c.Tuya.Enabled() && (c.Tuya.Secret == "" || len(c.Tuya.HomeIDs) == 0) {
 		return errors.New("TUYA_ACCESS_ID is set: TUYA_ACCESS_SECRET and TUYA_HOME_IDS are required too")
+	}
+	if c.EWeLink.Enabled() && (c.EWeLink.AppSecret == "" || c.EWeLink.RedirectURL == "") {
+		return errors.New("EWELINK_APP_ID is set: EWELINK_APP_SECRET and EWELINK_REDIRECT_URL are required too")
 	}
 	return c.ValidateAqara()
 }

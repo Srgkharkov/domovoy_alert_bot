@@ -1,8 +1,13 @@
-# Reverse proxy with automatic HTTPS (Let's Encrypt) for the Aqara push receiver.
+# Reverse proxy with automatic HTTPS (Let's Encrypt) for the Aqara push receiver
+# and the eWeLink OAuth redirect.
 # PUBLIC_DOMAIN comes from .env; its DNS A record must point to this server.
 {$PUBLIC_DOMAIN} {
 	# Only the push endpoint and health check are exposed; everything else is 404.
 	handle /aqara/push/* {
+		reverse_proxy bot:8080
+	}
+	# eWeLink OAuth redirect (protected by the state parameter).
+	handle /ewelink/oauth {
 		reverse_proxy bot:8080
 	}
 	handle /healthz {
