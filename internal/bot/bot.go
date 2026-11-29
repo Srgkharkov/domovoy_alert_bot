@@ -52,6 +52,8 @@ type Bot struct {
 	locs   map[string]*time.Location
 	defLoc *time.Location
 
+	energy *EnergyConfig // optional, see EnableEnergy
+
 	// Access requests (optional, see EnableAccessRequests). Updates are
 	// handled sequentially, so pending maps need no locking.
 	adminChatID  int64
@@ -156,6 +158,9 @@ func (b *Bot) Run(ctx context.Context) error {
 
 	if b.sched != nil {
 		go b.runScheduler(ctx)
+	}
+	if b.energy != nil {
+		go b.runMonthlyReports(ctx)
 	}
 
 	u := tgbotapi.NewUpdate(0)

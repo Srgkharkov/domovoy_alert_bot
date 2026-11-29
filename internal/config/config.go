@@ -25,6 +25,7 @@ type Config struct {
 	// HomeTimezones: home ID -> IANA zone for scenarios (HOME_TIMEZONES);
 	// other homes use the process time zone (TZ).
 	HomeTimezones map[string]string
+	Energy        Energy
 	LogLevel      string // debug | info | warn | error
 }
 
@@ -77,6 +78,13 @@ type EWeLink struct {
 	HomeID string
 }
 
+// Energy configures electricity metering (ENERGY_*). Disabled if Meter is empty.
+type Energy struct {
+	HomeID         string  // home with the meter, e.g. "tuya-123"
+	Meter          string  // device name of the meter in that home
+	BillingPowerKW float64 // "обрачунска снага" from the bill
+}
+
 // ConnectLife holds Hisense ConnectLife account settings. Disabled if Username is empty.
 type ConnectLife struct {
 	Username string
@@ -122,6 +130,13 @@ func Load() (*Config, error) {
 	tuyaHomes, err := parseInt64List(os.Getenv("TUYA_HOME_IDS"))
 	if err != nil {
 		return nil, fmt.Errorf("TUYA_HOME_IDS: %w", err)
+	}
+
+	var billingPower float64
+	if v := strings.TrimSpace(os.Getenv("ENERGY_BILLING_POWER_KW")); v != "" {
+		if billingPower, err = strconv.ParseFloat(strings.Replace(v, ",", ".", 1), 64); err != nil {
+			return nil, fmt.Errorf("ENERGY_BILLING_POWER_KW: %w", err)
+		}
 	}
 
 	homeTZ, err := parsePairs(os.Getenv("HOME_TIMEZONES"))
@@ -170,7 +185,12 @@ func Load() (*Config, error) {
 		},
 		DataDir:       getenv("DATA_DIR", "./data"),
 		HomeTimezones: homeTZ,
-		LogLevel:      getenv("LOG_LEVEL", "info"),
+		Energy: Energy{
+			HomeID:         os.Getenv("ENERGY_HOME"),
+			Meter:          os.Getenv("ENERGY_METER"),
+			BillingPowerKW: billingPower,
+		},
+		LogLevel: getenv("LOG_LEVEL", "info"),
 	}, nil
 }
 

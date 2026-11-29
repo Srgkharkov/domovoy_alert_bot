@@ -30,6 +30,7 @@ import (
 	"github.com/srgkharkov/domovoy_alert_bot/internal/bot"
 	"github.com/srgkharkov/domovoy_alert_bot/internal/config"
 	"github.com/srgkharkov/domovoy_alert_bot/internal/connectlife"
+	"github.com/srgkharkov/domovoy_alert_bot/internal/energy"
 	"github.com/srgkharkov/domovoy_alert_bot/internal/ewelink"
 	homepkg "github.com/srgkharkov/domovoy_alert_bot/internal/home"
 	"github.com/srgkharkov/domovoy_alert_bot/internal/schedule"
@@ -144,6 +145,7 @@ func run(args []string) error {
 	if err := enableSchedule(b, cfg, log); err != nil {
 		return err
 	}
+	enableEnergy(ctx, b, cfg, homes, log)
 	if cfg.Telegram.AdminChatID != 0 {
 		access, err := bot.OpenAccessStore(filepath.Join(cfg.DataDir, "access.json"))
 		if err != nil {
@@ -167,6 +169,55 @@ func run(args []string) error {
 
 	log.Info("domovoy started", "version", version, "alert_chats", len(cfg.Alerts.ChatIDs))
 	return b.Run(ctx)
+}
+
+// enableEnergy starts recording the meter and turns on /energy and reports.
+func enableEnergy(ctx context.Context, b *bot.Bot, cfg *config.Config, homes []homepkg.Home, log *slog.Logger) {
+	e := cfg.Energy
+	if e.Meter == "" {
+		return
+	}
+	var h homepkg.Home
+	for _, x := range homes {
+		if x.ID() == e.HomeID {
+			h = x
+		}
+	}
+	if h == nil {
+		log.Error("ENERGY_HOME not found, energy disabled", "home", e.HomeID)
+		return
+	}
+	elog, err := energy.OpenLog(filepath.Join(cfg.DataDir, "energy-"+e.HomeID+".csv"))
+	if err != nil {
+		log.Error("energy log, energy disabled", "err", err)
+		return
+	}
+	loc := time.Local
+	if name, ok := cfg.HomeTimezones[e.HomeID]; ok {
+		if l, err := time.LoadLocation(name); err == nil {
+			loc = l
+		}
+	}
+	tariff := energy.EPS
+	tariff.BillingPowerKW = e.BillingPowerKW
+	read := func(ctx context.Context) (float64, error) {
+		rs, err := h.Readings(ctx)
+		if err != nil {
+			return 0, err
+		}
+		for _, r := range rs {
+			if r.Kind == homepkg.Energy && r.Device == e.Meter {
+				return r.Value, nil
+			}
+		}
+		return 0, fmt.Errorf("meter %q not found in %s", e.Meter, h.Name())
+	}
+	go energy.Collect(ctx, elog, 5*time.Minute, read, log)
+	b.EnableEnergy(bot.EnergyConfig{
+		HomeID: e.HomeID, Log: elog, Tariff: tariff, Loc: loc,
+		StatePath: filepath.Join(cfg.DataDir, "energy-report.json"),
+	})
+	log.Info("energy metering enabled", "home", e.HomeID, "meter", e.Meter, "zone", loc)
 }
 
 // enableSchedule loads scenarios and home time zones.
