@@ -225,7 +225,8 @@ func (b *Bot) maybeSendMonthlyReport(now time.Time) {
 	if st.Last == key {
 		return
 	}
-	if _, _, ok := e.Log.Span(); !ok {
+	first, _, ok := e.Log.Span()
+	if !ok {
 		return
 	}
 	// Mark first: never send twice, even if Telegram fails half way.
@@ -233,6 +234,12 @@ func (b *Bot) maybeSendMonthlyReport(now time.Time) {
 	raw, _ := json.Marshal(st)
 	if err := os.WriteFile(e.StatePath, raw, 0o600); err != nil {
 		b.log.Error("save report state", "err", err)
+		return
+	}
+
+	// Recording started after the month ended: nothing to report.
+	if !first.T.Before(prev.AddDate(0, 1, 0)) {
+		b.log.Info("monthly report skipped: no data for the month", "month", key)
 		return
 	}
 

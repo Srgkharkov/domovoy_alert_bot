@@ -2,6 +2,7 @@ package bot
 
 import (
 	"log/slog"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -57,5 +58,24 @@ func TestEnergyText(t *testing.T) {
 	}
 	if !strings.Contains(b.energyText("yesterday", at(12)), "раньше данных нет") {
 		t.Error("periods before the first sample must be flagged")
+	}
+}
+
+func TestMonthlyReportSkippedWithoutData(t *testing.T) {
+	loc, _ := time.LoadLocation("Europe/Belgrade")
+	dir := t.TempDir()
+	l, _ := energy.OpenLog(filepath.Join(dir, "e.csv"))
+	// Recording starts on 1 December: November has no data.
+	_ = l.Add(energy.Sample{T: time.Date(2026, 12, 1, 8, 0, 0, 0, loc), KWh: 3200})
+	b := newBot(nil, []home.Home{fakeHome{"tuya-1", "Викендица"}}, nil, slog.Default())
+	statePath := filepath.Join(dir, "state.json")
+	b.EnableEnergy(EnergyConfig{HomeID: "tuya-1", Log: l, Tariff: energy.EPS, Loc: loc, StatePath: statePath})
+
+	// b.api is nil: any attempt to send would panic.
+	b.maybeSendMonthlyReport(time.Date(2026, 12, 1, 7, 0, 0, 0, loc)) // before 09:00
+	b.maybeSendMonthlyReport(time.Date(2026, 12, 1, 9, 30, 0, 0, loc))
+	raw, err := os.ReadFile(statePath)
+	if err != nil || !strings.Contains(string(raw), "2026-11") {
+		t.Fatalf("state = %s, %v (November must be marked as handled)", raw, err)
 	}
 }
