@@ -186,7 +186,7 @@ func (b *Bot) handleUpdate(ctx context.Context, upd tgbotapi.Update) {
 	}()
 
 	switch {
-	case upd.Message != nil && !upd.Message.IsCommand() && upd.Message.ReplyToMessage != nil &&
+	case upd.Message != nil && !upd.Message.IsCommand() &&
 		b.isAllowed(upd.Message.Chat.ID) && b.handlePromptReply(upd.Message):
 		// A typed value (temperature, time) answering a bot prompt.
 	case upd.Message != nil && upd.Message.IsCommand():
