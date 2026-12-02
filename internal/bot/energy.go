@@ -14,6 +14,7 @@ import (
 
 	"github.com/srgkharkov/domovoy_alert_bot/internal/energy"
 	"github.com/srgkharkov/domovoy_alert_bot/internal/temps"
+	"github.com/srgkharkov/domovoy_alert_bot/internal/weather"
 )
 
 // Electricity: /energy estimates the bill for today, yesterday, the week, the
@@ -35,6 +36,7 @@ type EnergyConfig struct {
 	// Temps logs the home's thermometers (optional); TempLabels in display order.
 	Temps      *temps.Log
 	TempLabels []string
+	Weather    *weather.Log // Open-Meteo at the home (optional)
 }
 
 // EnableEnergy turns on /energy and monthly reports.
@@ -110,6 +112,9 @@ func (b *Bot) energyText(period string, now time.Time) string {
 	if line := b.tempLine(from, to); line != "" {
 		sb.WriteString("\n" + line + "\n")
 	}
+	if line := b.weatherLine(from, to); line != "" {
+		sb.WriteString(line + "\n")
+	}
 	if period == "week" {
 		sb.WriteString(b.dailyLines(from, to))
 	}
@@ -160,6 +165,36 @@ func (b *Bot) tempLine(from, to time.Time) string {
 	return "🌡 Средняя температура: " + strings.Join(parts, " · ")
 }
 
+// weatherLine is "🌤 Погода: −5,8 °C (−9,9…−1,7), ветер 2,4 м/с, солнце 2,1 кВт·ч/м²"
+// for [from, to), or "" without data.
+func (b *Bot) weatherLine(from, to time.Time) string {
+	e := b.energy
+	if e.Weather == nil {
+		return ""
+	}
+	var temp, wind, sun float64
+	var n, hours int
+	lo, hi := math.Inf(1), math.Inf(-1)
+	for _, d := range e.Weather.Days(from, to, e.Loc) {
+		if d.Hours == 0 {
+			continue
+		}
+		temp += d.Temp
+		wind += d.Wind
+		sun += d.Sun
+		lo, hi = math.Min(lo, d.TempMin), math.Max(hi, d.TempMax)
+		n++
+		hours += d.Hours
+	}
+	if n == 0 {
+		return ""
+	}
+	minus := func(s string) string { return strings.Replace(s, "-", "−", 1) }
+	return fmt.Sprintf("🌤 Погода: %s (%s…%s), ветер %s м/с, солнце %s кВт·ч/м²",
+		celsius(temp/float64(n)), minus(formatNum(lo, 1)), minus(formatNum(hi, 1)),
+		formatNum(wind/float64(n), 1), formatNum(sun, 1))
+}
+
 // dailyLines lists each day of [from, to): kWh and average temperatures.
 func (b *Bot) dailyLines(from, to time.Time) string {
 	e := b.energy
@@ -203,6 +238,11 @@ func (b *Bot) daysCSV(ms time.Time) []byte {
 	for _, label := range e.TempLabels {
 		fmt.Fprintf(&sb, ";%s, °C", label)
 	}
+	var wdays []weather.Day
+	if e.Weather != nil {
+		sb.WriteString(";Погода, °C;Погода мин;Погода макс;Ветер, м/с;Солнце, кВт·ч/м²;Облачность, %;Влажность, %")
+		wdays = e.Weather.Days(ms, me, e.Loc)
+	}
 	sb.WriteString("\n")
 	var days []temps.Day
 	if e.Temps != nil {
@@ -218,6 +258,15 @@ func (b *Bot) daysCSV(ms time.Time) []byte {
 				if c, ok := days[i].Avg[label]; ok {
 					sb.WriteString(formatNum(c, 1))
 				}
+			}
+		}
+		if e.Weather != nil {
+			if i < len(wdays) && wdays[i].Hours > 0 {
+				w := wdays[i]
+				fmt.Fprintf(&sb, ";%s;%s;%s;%s;%s;%s;%s", formatNum(w.Temp, 1), formatNum(w.TempMin, 1), formatNum(w.TempMax, 1),
+					formatNum(w.Wind, 1), formatNum(w.Sun, 2), formatNum(w.Cloud, 0), formatNum(w.Humidity, 0))
+			} else {
+				sb.WriteString(";;;;;;;")
 			}
 		}
 		sb.WriteString("\n")
@@ -359,7 +408,7 @@ func (b *Bot) maybeSendMonthlyReport(now time.Time) {
 			b.log.Error("send report csv", "chat", chatID, "err", b.errText(err))
 		}
 		days := tgbotapi.NewDocument(chatID, tgbotapi.FileBytes{Name: fmt.Sprintf("days-%s.csv", key), Bytes: daysCSV})
-		days.Caption = "По дням: кВт·ч (ВТ/НТ) и средняя температура"
+		days.Caption = "По дням: кВт·ч (ВТ/НТ), средняя температура и погода"
 		if _, err := b.api.Send(days); err != nil {
 			b.log.Error("send days csv", "chat", chatID, "err", b.errText(err))
 		}

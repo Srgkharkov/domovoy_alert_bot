@@ -7,6 +7,7 @@ package config
 import (
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"strconv"
 	"strings"
@@ -86,6 +87,9 @@ type Energy struct {
 	// TempSensors are thermometers of the same home logged with the meter
 	// (TEMP_SENSORS="Улица=датчик на улице,Кухня=кухня"), in display order.
 	TempSensors []TempSensor
+	// Weather at the home from Open-Meteo (WEATHER_LAT, WEATHER_LON); off unless both are set.
+	Weather                bool
+	WeatherLat, WeatherLon float64
 }
 
 // TempSensor maps a display label to a device name.
@@ -166,6 +170,18 @@ func Load() (*Config, error) {
 		}
 	}
 
+	var weatherLat, weatherLon float64
+	latS, lonS := strings.TrimSpace(os.Getenv("WEATHER_LAT")), strings.TrimSpace(os.Getenv("WEATHER_LON"))
+	weather := latS != "" || lonS != ""
+	if weather {
+		var err1, err2 error
+		weatherLat, err1 = strconv.ParseFloat(latS, 64)
+		weatherLon, err2 = strconv.ParseFloat(lonS, 64)
+		if err1 != nil || err2 != nil || math.Abs(weatherLat) > 90 || math.Abs(weatherLon) > 180 {
+			return nil, fmt.Errorf("WEATHER_LAT/WEATHER_LON: need both, in degrees, e.g. 45.25 and 19.84")
+		}
+	}
+
 	tempSensors, err := parseTempSensors(os.Getenv("TEMP_SENSORS"))
 	if err != nil {
 		return nil, fmt.Errorf("TEMP_SENSORS: %w", err)
@@ -222,6 +238,9 @@ func Load() (*Config, error) {
 			Meter:          os.Getenv("ENERGY_METER"),
 			BillingPowerKW: billingPower,
 			TempSensors:    tempSensors,
+			Weather:        weather,
+			WeatherLat:     weatherLat,
+			WeatherLon:     weatherLon,
 		},
 		LogLevel: getenv("LOG_LEVEL", "info"),
 	}, nil

@@ -11,6 +11,7 @@ import (
 	"github.com/srgkharkov/domovoy_alert_bot/internal/energy"
 	"github.com/srgkharkov/domovoy_alert_bot/internal/home"
 	"github.com/srgkharkov/domovoy_alert_bot/internal/temps"
+	"github.com/srgkharkov/domovoy_alert_bot/internal/weather"
 )
 
 func TestMoney(t *testing.T) {
@@ -95,9 +96,20 @@ func TestEnergyTemperatures(t *testing.T) {
 	_ = tl.Add(at(2, 6), "Улица", -6)
 	_ = tl.Add(at(2, 9), "Улица", -7)
 
+	wl, _ := weather.OpenLog(filepath.Join(dir, "w.csv"))
+	var hours []weather.Hour
+	for h := 0; h < 12; h++ { // 2 Dec 00:00–11:00: -10 … +1 °C
+		hours = append(hours, weather.Hour{T: at(2, h), Temp: float64(h - 10), Humidity: 80, Wind: 2, Radiation: 100, Cloud: 50})
+	}
+	_, _ = wl.Add(hours)
+
 	b := newBot(nil, []home.Home{fakeHome{"tuya-1", "Викендица"}}, nil, slog.Default())
 	b.EnableEnergy(EnergyConfig{HomeID: "tuya-1", Log: l, Tariff: energy.EPS, Loc: loc,
-		Temps: tl, TempLabels: []string{"Улица", "Кухня"}})
+		Temps: tl, TempLabels: []string{"Улица", "Кухня"}, Weather: wl})
+
+	if text := b.energyText("today", at(2, 12)); !strings.Contains(text, "🌤 Погода: −4,5 °C (−10,0…1,0), ветер 2,0 м/с, солнце 1,2 кВт·ч/м²") {
+		t.Errorf("weather:\n%s", text)
+	}
 
 	if text := b.energyText("today", at(2, 12)); !strings.Contains(text, "🌡 Средняя температура: Улица −6,5 °C\n") {
 		t.Errorf("today:\n%s", text)
@@ -111,7 +123,8 @@ func TestEnergyTemperatures(t *testing.T) {
 	}
 
 	csv := string(b.daysCSV(at(1, 0)))
-	for _, want := range []string{"Дата;кВт·ч;ВТ;НТ;Улица, °C;Кухня, °C\n", "01.12.2026;32,00;", ";-4,9;9,2\n", "02.12.2026;12,00;", ";-6,5;\n", "31.12.2026;0,00;0,00;0,00;;\n"} {
+	for _, want := range []string{"Дата;кВт·ч;ВТ;НТ;Улица, °C;Кухня, °C;Погода, °C;", ";-4,9;9,2;;;;;;;\n", "02.12.2026;12,00;",
+		";-6,5;;-4,5;-10,0;1,0;2,0;1,20;50;80\n", "31.12.2026;0,00;0,00;0,00;;;;;;;;;\n"} {
 		if !strings.Contains(csv, want) {
 			t.Errorf("missing %q in csv:\n%s", want, csv)
 		}

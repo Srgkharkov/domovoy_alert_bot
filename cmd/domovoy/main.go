@@ -36,6 +36,7 @@ import (
 	"github.com/srgkharkov/domovoy_alert_bot/internal/schedule"
 	"github.com/srgkharkov/domovoy_alert_bot/internal/temps"
 	"github.com/srgkharkov/domovoy_alert_bot/internal/tuya"
+	"github.com/srgkharkov/domovoy_alert_bot/internal/weather"
 
 	// Time zone data built in: scenarios use home time zones even if the
 	// image has no zoneinfo.
@@ -250,8 +251,17 @@ func enableEnergy(ctx context.Context, b *bot.Bot, cfg *config.Config, homes []h
 	if tlog != nil {
 		ecfg.Temps, ecfg.TempLabels = tlog, labels
 	}
+	if e.Weather {
+		wlog, err := weather.OpenLog(filepath.Join(cfg.DataDir, "weather-"+e.HomeID+".csv"))
+		if err != nil {
+			log.Error("weather log, weather disabled", "err", err)
+		} else {
+			go weather.Run(ctx, wlog, &weather.Client{Lat: e.WeatherLat, Lon: e.WeatherLon}, 3*time.Hour, log)
+			ecfg.Weather = wlog
+		}
+	}
 	b.EnableEnergy(ecfg)
-	log.Info("energy metering enabled", "home", e.HomeID, "meter", e.Meter, "zone", loc, "thermometers", labels)
+	log.Info("energy metering enabled", "home", e.HomeID, "meter", e.Meter, "zone", loc, "thermometers", labels, "weather", ecfg.Weather != nil)
 }
 
 // enableSchedule loads scenarios and home time zones.
