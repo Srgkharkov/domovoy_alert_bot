@@ -83,6 +83,33 @@ type Energy struct {
 	HomeID         string  // home with the meter, e.g. "tuya-123"
 	Meter          string  // device name of the meter in that home
 	BillingPowerKW float64 // "обрачунска снага" from the bill
+	// TempSensors are thermometers of the same home logged with the meter
+	// (TEMP_SENSORS="Улица=датчик на улице,Кухня=кухня"), in display order.
+	TempSensors []TempSensor
+}
+
+// TempSensor maps a display label to a device name.
+type TempSensor struct {
+	Label  string
+	Device string
+}
+
+// parseTempSensors parses "Label=device,..." keeping the order.
+func parseTempSensors(s string) ([]TempSensor, error) {
+	var out []TempSensor
+	for _, part := range strings.Split(s, ",") {
+		part = strings.TrimSpace(part)
+		if part == "" {
+			continue
+		}
+		k, v, ok := strings.Cut(part, "=")
+		k, v = strings.TrimSpace(k), strings.TrimSpace(v)
+		if !ok || k == "" || v == "" {
+			return nil, fmt.Errorf("expected label=device, got %q", part)
+		}
+		out = append(out, TempSensor{Label: k, Device: v})
+	}
+	return out, nil
 }
 
 // ConnectLife holds Hisense ConnectLife account settings. Disabled if Username is empty.
@@ -139,6 +166,11 @@ func Load() (*Config, error) {
 		}
 	}
 
+	tempSensors, err := parseTempSensors(os.Getenv("TEMP_SENSORS"))
+	if err != nil {
+		return nil, fmt.Errorf("TEMP_SENSORS: %w", err)
+	}
+
 	homeTZ, err := parsePairs(os.Getenv("HOME_TIMEZONES"))
 	if err != nil {
 		return nil, fmt.Errorf("HOME_TIMEZONES: %w", err)
@@ -189,6 +221,7 @@ func Load() (*Config, error) {
 			HomeID:         os.Getenv("ENERGY_HOME"),
 			Meter:          os.Getenv("ENERGY_METER"),
 			BillingPowerKW: billingPower,
+			TempSensors:    tempSensors,
 		},
 		LogLevel: getenv("LOG_LEVEL", "info"),
 	}, nil

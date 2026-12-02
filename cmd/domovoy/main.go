@@ -34,6 +34,7 @@ import (
 	"github.com/srgkharkov/domovoy_alert_bot/internal/ewelink"
 	homepkg "github.com/srgkharkov/domovoy_alert_bot/internal/home"
 	"github.com/srgkharkov/domovoy_alert_bot/internal/schedule"
+	"github.com/srgkharkov/domovoy_alert_bot/internal/temps"
 	"github.com/srgkharkov/domovoy_alert_bot/internal/tuya"
 
 	// Time zone data built in: scenarios use home time zones even if the
@@ -200,10 +201,39 @@ func enableEnergy(ctx context.Context, b *bot.Bot, cfg *config.Config, homes []h
 	}
 	tariff := energy.EPS
 	tariff.BillingPowerKW = e.BillingPowerKW
+
+	// Thermometers of the same home are logged from the same reading.
+	var tlog *temps.Log
+	var labels []string
+	if len(e.TempSensors) > 0 {
+		if tlog, err = temps.Open(filepath.Join(cfg.DataDir, "temperature-"+e.HomeID+".csv")); err != nil {
+			log.Error("temperature log, temperatures disabled", "err", err)
+			tlog = nil
+		}
+		for _, s := range e.TempSensors {
+			labels = append(labels, s.Label)
+		}
+	}
+	recordTemps := func(rs []homepkg.Reading) {
+		now := time.Now()
+		for _, s := range e.TempSensors {
+			for _, r := range rs {
+				if r.Kind == homepkg.Temperature && r.Device == s.Device && r.Online {
+					if err := tlog.Add(now, s.Label, r.Value); err != nil {
+						log.Error("temperature log", "err", err)
+					}
+				}
+			}
+		}
+	}
+
 	read := func(ctx context.Context) (float64, error) {
 		rs, err := h.Readings(ctx)
 		if err != nil {
 			return 0, err
+		}
+		if tlog != nil {
+			recordTemps(rs)
 		}
 		for _, r := range rs {
 			if r.Kind == homepkg.Energy && r.Device == e.Meter {
@@ -213,11 +243,15 @@ func enableEnergy(ctx context.Context, b *bot.Bot, cfg *config.Config, homes []h
 		return 0, fmt.Errorf("meter %q not found in %s", e.Meter, h.Name())
 	}
 	go energy.Collect(ctx, elog, 5*time.Minute, read, log)
-	b.EnableEnergy(bot.EnergyConfig{
+	ecfg := bot.EnergyConfig{
 		HomeID: e.HomeID, Log: elog, Tariff: tariff, Loc: loc,
 		StatePath: filepath.Join(cfg.DataDir, "energy-report.json"),
-	})
-	log.Info("energy metering enabled", "home", e.HomeID, "meter", e.Meter, "zone", loc)
+	}
+	if tlog != nil {
+		ecfg.Temps, ecfg.TempLabels = tlog, labels
+	}
+	b.EnableEnergy(ecfg)
+	log.Info("energy metering enabled", "home", e.HomeID, "meter", e.Meter, "zone", loc, "thermometers", labels)
 }
 
 // enableSchedule loads scenarios and home time zones.

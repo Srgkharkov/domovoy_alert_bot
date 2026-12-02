@@ -13,6 +13,7 @@ import (
 	tgbotapi "github.com/go-telegram-bot-api/telegram-bot-api/v5"
 
 	"github.com/srgkharkov/domovoy_alert_bot/internal/energy"
+	"github.com/srgkharkov/domovoy_alert_bot/internal/temps"
 )
 
 // Electricity: /energy estimates the bill for today, yesterday, the week, the
@@ -31,6 +32,9 @@ type EnergyConfig struct {
 	Tariff    energy.Tariff
 	Loc       *time.Location
 	StatePath string // remembers the last monthly report
+	// Temps logs the home's thermometers (optional); TempLabels in display order.
+	Temps      *temps.Log
+	TempLabels []string
 }
 
 // EnableEnergy turns on /energy and monthly reports.
@@ -103,6 +107,12 @@ func (b *Bot) energyText(period string, now time.Time) string {
 	fmt.Fprintf(&sb, "Сборы: %s · акциз и НДС: %s\n", money(est.Fees), money(est.Excise+est.VAT))
 	fmt.Fprintf(&sb, "ТВ-такса: %s\n", money(est.TVFee))
 	fmt.Fprintf(&sb, "≈ Итого: %s\n", money(est.Total))
+	if line := b.tempLine(from, to); line != "" {
+		sb.WriteString("\n" + line + "\n")
+	}
+	if period == "week" {
+		sb.WriteString(b.dailyLines(from, to))
+	}
 
 	days := energy.DaysIn(energy.MonthStart(to.Add(-time.Nanosecond), e.Loc))
 	green, blue := e.Tariff.Limits(days)
@@ -123,6 +133,97 @@ func (b *Bot) energyText(period string, now time.Time) string {
 	}
 	sb.WriteString("\n\nОценка по тарифу EPS без скидки за своевременную оплату.")
 	return sb.String()
+}
+
+// celsius formats a temperature with a decimal comma and a real minus sign.
+func celsius(c float64) string {
+	return strings.Replace(formatNum(c, 1), "-", "−", 1) + " °C"
+}
+
+// tempLine is "🌡 Средняя температура: Улица −4,9 °C · Кухня 9,2 °C" for
+// [from, to), or "" without data.
+func (b *Bot) tempLine(from, to time.Time) string {
+	e := b.energy
+	if e.Temps == nil {
+		return ""
+	}
+	days := e.Temps.Days(from, to, e.Loc, e.TempLabels)
+	var parts []string
+	for _, label := range e.TempLabels {
+		if c, ok := temps.Average(days, label); ok {
+			parts = append(parts, label+" "+celsius(c))
+		}
+	}
+	if len(parts) == 0 {
+		return ""
+	}
+	return "🌡 Средняя температура: " + strings.Join(parts, " · ")
+}
+
+// dailyLines lists each day of [from, to): kWh and average temperatures.
+func (b *Bot) dailyLines(from, to time.Time) string {
+	e := b.energy
+	var days []temps.Day
+	if e.Temps != nil {
+		days = e.Temps.Days(from, to, e.Loc, e.TempLabels)
+	}
+	var sb strings.Builder
+	sb.WriteString("\nПо дням:")
+	for d := from; d.Before(to); d = d.AddDate(0, 0, 1) {
+		end := d.AddDate(0, 0, 1)
+		if end.After(to) {
+			end = to
+		}
+		vt, nt := e.Log.Usage(d, end, e.Loc, e.Tariff)
+		fmt.Fprintf(&sb, "\n%s  %s кВт·ч", d.In(e.Loc).Format("02.01"), formatNum(vt+nt, 1))
+		for _, day := range days {
+			if !day.Start.Equal(d) {
+				continue
+			}
+			for _, label := range e.TempLabels {
+				if c, ok := day.Avg[label]; ok {
+					fmt.Fprintf(&sb, " · %s", celsius(c))
+				}
+			}
+		}
+	}
+	if len(e.TempLabels) > 0 && e.Temps != nil {
+		sb.WriteString("\n(температура: " + strings.Join(e.TempLabels, " / ") + ")")
+	}
+	return sb.String() + "\n"
+}
+
+// daysCSV renders the month starting at ms by day: kWh by rate and average
+// temperatures.
+func (b *Bot) daysCSV(ms time.Time) []byte {
+	e := b.energy
+	me := ms.AddDate(0, 1, 0)
+	var sb strings.Builder
+	sb.WriteString("\ufeffДата;кВт·ч;ВТ;НТ")
+	for _, label := range e.TempLabels {
+		fmt.Fprintf(&sb, ";%s, °C", label)
+	}
+	sb.WriteString("\n")
+	var days []temps.Day
+	if e.Temps != nil {
+		days = e.Temps.Days(ms, me, e.Loc, e.TempLabels)
+	}
+	i := 0
+	for d := ms; d.Before(me); d = d.AddDate(0, 0, 1) {
+		vt, nt := e.Log.Usage(d, d.AddDate(0, 0, 1), e.Loc, e.Tariff)
+		fmt.Fprintf(&sb, "%s;%s;%s;%s", d.Format("02.01.2006"), formatNum(vt+nt, 2), formatNum(vt, 2), formatNum(nt, 2))
+		for _, label := range e.TempLabels {
+			sb.WriteString(";")
+			if i < len(days) {
+				if c, ok := days[i].Avg[label]; ok {
+					sb.WriteString(formatNum(c, 1))
+				}
+			}
+		}
+		sb.WriteString("\n")
+		i++
+	}
+	return []byte(sb.String())
 }
 
 func energyKeyboard() tgbotapi.InlineKeyboardMarkup {
@@ -246,6 +347,7 @@ func (b *Bot) maybeSendMonthlyReport(now time.Time) {
 	text := "📊 Отчёт за месяц\n\n" + b.energyText("prev", now)
 	csv := energy.MonthCSV(e.Log, e.Tariff, prev, e.Loc)
 	name := fmt.Sprintf("electricity-%s.csv", key)
+	daysCSV := b.daysCSV(prev)
 	for _, chatID := range b.reportChats(e.HomeID) {
 		if _, err := b.api.Send(tgbotapi.NewMessage(chatID, text)); err != nil {
 			b.log.Error("send monthly report", "chat", chatID, "err", b.errText(err))
@@ -255,6 +357,11 @@ func (b *Bot) maybeSendMonthlyReport(now time.Time) {
 		doc.Caption = "Почасовое потребление: дата, час, кВт·ч, тариф, зона, стоимость энергии"
 		if _, err := b.api.Send(doc); err != nil {
 			b.log.Error("send report csv", "chat", chatID, "err", b.errText(err))
+		}
+		days := tgbotapi.NewDocument(chatID, tgbotapi.FileBytes{Name: fmt.Sprintf("days-%s.csv", key), Bytes: daysCSV})
+		days.Caption = "По дням: кВт·ч (ВТ/НТ) и средняя температура"
+		if _, err := b.api.Send(days); err != nil {
+			b.log.Error("send days csv", "chat", chatID, "err", b.errText(err))
 		}
 	}
 	b.log.Info("monthly report sent", "month", key)

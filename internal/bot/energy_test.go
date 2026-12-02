@@ -10,6 +10,7 @@ import (
 
 	"github.com/srgkharkov/domovoy_alert_bot/internal/energy"
 	"github.com/srgkharkov/domovoy_alert_bot/internal/home"
+	"github.com/srgkharkov/domovoy_alert_bot/internal/temps"
 )
 
 func TestMoney(t *testing.T) {
@@ -77,5 +78,42 @@ func TestMonthlyReportSkippedWithoutData(t *testing.T) {
 	raw, err := os.ReadFile(statePath)
 	if err != nil || !strings.Contains(string(raw), "2026-11") {
 		t.Fatalf("state = %s, %v (November must be marked as handled)", raw, err)
+	}
+}
+
+func TestEnergyTemperatures(t *testing.T) {
+	loc, _ := time.LoadLocation("Europe/Belgrade")
+	dir := t.TempDir()
+	l, _ := energy.OpenLog(filepath.Join(dir, "e.csv"))
+	at := func(d, h int) time.Time { return time.Date(2026, 12, d, h, 0, 0, 0, loc) }
+	_ = l.Add(energy.Sample{T: at(1, 0), KWh: 3390})
+	_ = l.Add(energy.Sample{T: at(2, 0), KWh: 3422})
+	_ = l.Add(energy.Sample{T: at(2, 12), KWh: 3434})
+	tl, _ := temps.Open(filepath.Join(dir, "t.csv"))
+	_ = tl.SetDay(at(1, 0), loc, "Улица", -4.9)
+	_ = tl.SetDay(at(1, 0), loc, "Кухня", 9.2)
+	_ = tl.Add(at(2, 6), "Улица", -6)
+	_ = tl.Add(at(2, 9), "Улица", -7)
+
+	b := newBot(nil, []home.Home{fakeHome{"tuya-1", "Викендица"}}, nil, slog.Default())
+	b.EnableEnergy(EnergyConfig{HomeID: "tuya-1", Log: l, Tariff: energy.EPS, Loc: loc,
+		Temps: tl, TempLabels: []string{"Улица", "Кухня"}})
+
+	if text := b.energyText("today", at(2, 12)); !strings.Contains(text, "🌡 Средняя температура: Улица −6,5 °C\n") {
+		t.Errorf("today:\n%s", text)
+	}
+	week := b.energyText("week", at(2, 12))
+	for _, want := range []string{"Улица −5,7 °C · Кухня 9,2 °C", "01.12  32,0 кВт·ч · −4,9 °C · 9,2 °C", "02.12  12,0 кВт·ч · −6,5 °C",
+		"26.11  0,0 кВт·ч\n", "(температура: Улица / Кухня)"} {
+		if !strings.Contains(week, want) {
+			t.Errorf("missing %q in:\n%s", want, week)
+		}
+	}
+
+	csv := string(b.daysCSV(at(1, 0)))
+	for _, want := range []string{"Дата;кВт·ч;ВТ;НТ;Улица, °C;Кухня, °C\n", "01.12.2026;32,00;", ";-4,9;9,2\n", "02.12.2026;12,00;", ";-6,5;\n", "31.12.2026;0,00;0,00;0,00;;\n"} {
+		if !strings.Contains(csv, want) {
+			t.Errorf("missing %q in csv:\n%s", want, csv)
+		}
 	}
 }

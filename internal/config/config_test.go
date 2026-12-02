@@ -47,3 +47,13 @@ func TestParsePairs(t *testing.T) {
 		t.Error("expected error")
 	}
 }
+
+func TestParseTempSensors(t *testing.T) {
+	got, err := parseTempSensors(" Улица = датчик на улице , Кухня=кухня,")
+	if err != nil || len(got) != 2 || got[0] != (TempSensor{"Улица", "датчик на улице"}) || got[1] != (TempSensor{"Кухня", "кухня"}) {
+		t.Errorf("got %+v, %v", got, err)
+	}
+	if _, err := parseTempSensors("Улица"); err == nil {
+		t.Error("a pair without = must be rejected")
+	}
+}
