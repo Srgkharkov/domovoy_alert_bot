@@ -8,6 +8,8 @@ data/
 # Build
 bin/
 *.exe
+.pio/
+firmware/esp-ac/build/
 
 # Editors / OS
 .idea/

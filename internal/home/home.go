@@ -23,6 +23,7 @@ const (
 	Battery                 // %
 	Power                   // W
 	Energy                  // kWh, cumulative meter total
+	Diagnostic              // service/diagnostic metric formatted with Label and Unit
 )
 
 // Device is a device as shown in /devices.
@@ -39,6 +40,10 @@ type Reading struct {
 	Online   bool
 	Kind     Kind
 	Value    float64
+	// Optional metadata used for Diagnostic readings (e.g. "теплообм. внутр.", "°C").
+	Label    string
+	Unit     string
+	Decimals int
 }
 
 // Home is one house.

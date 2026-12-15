@@ -251,7 +251,9 @@ func (b *Bot) schedDevices(ctx context.Context, h home.Home) ([]schedDevice, err
 			return nil, err
 		}
 		for _, c := range list {
-			out = append(out, schedDevice{ref: climateRef(c.ID), name: home.ModeIcon(c.Mode) + " " + c.Name, kind: schedule.KindClimate, climate: &c})
+			ref := climateRef(c.ID)
+			b.rememberACRange(h.ID(), ref, c)
+			out = append(out, schedDevice{ref: ref, name: home.ModeIcon(c.Mode) + " " + c.Name, kind: schedule.KindClimate, climate: &c})
 		}
 	}
 	if sw, ok := h.(home.Switcher); ok {
@@ -440,7 +442,8 @@ func scenarioEditorText(sc schedule.Scenario, d acDraft) string {
 
 func (b *Bot) editScenarioClimate(chatID int64, msgID int, sc schedule.Scenario, d acDraft) {
 	data := func(op string) string { return callbackSchedEditPfx + sc.ID + "|" + d.encode() + "|" + op }
-	rows := append(acDraftRows(d, data),
+	lim := b.tempRangeOf(sc.HomeID, sc.Action.Ref)
+	rows := append(acDraftRows(d, lim, data),
 		tgbotapi.NewInlineKeyboardRow(
 			tgbotapi.NewInlineKeyboardButtonData("💾 Сохранить", data("v")),
 			tgbotapi.NewInlineKeyboardButtonData("← Назад", callbackSchedPrefix+"i|"+sc.ID),
@@ -468,7 +471,8 @@ func (b *Bot) handleScheduleEditCallback(q *tgbotapi.CallbackQuery) {
 		return
 	}
 	op := parts[2]
-	if nd, ok := editDraft(d, op); ok {
+	lim := b.tempRangeOf(sc.HomeID, sc.Action.Ref)
+	if nd, ok := editDraft(d, lim, op); ok {
 		b.answerCallback(q.ID, "")
 		b.editScenarioClimate(chatID, msgID, sc, nd)
 		return
@@ -476,10 +480,10 @@ func (b *Bot) handleScheduleEditCallback(q *tgbotapi.CallbackQuery) {
 	switch op {
 	case "e":
 		b.answerCallback(q.ID, "")
-		b.ask(chatID, msgID, sc.HomeID, tempQuestion(), "например, 30", func(m *tgbotapi.Message) bool {
-			t, ok := parseTemp(m.Text)
+		b.ask(chatID, msgID, sc.HomeID, tempQuestion(lim), "например, 24", func(m *tgbotapi.Message) bool {
+			t, ok := parseTemp(m.Text, lim)
 			if !ok {
-				b.reply(m.Chat.ID, tempRetry())
+				b.reply(m.Chat.ID, tempRetry(lim))
 				return false
 			}
 			d.Target = t

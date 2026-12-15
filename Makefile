@@ -39,7 +39,7 @@ auth-exchange: ## Обменять код на токен: make auth-exchange CO
 deploy: ## Залить на VPS и перезапустить (нужен .env.deploy)
 	@test -n "$(DEPLOY_HOST)" || (echo "DEPLOY_HOST не задан, см. .env.deploy.example" && exit 1)
 	$(SSH) "mkdir -p $(DEPLOY_PATH)"
-	rsync -az --delete --exclude .git --exclude bin --exclude data --exclude .env.deploy ./ $(DEPLOY_USER)@$(DEPLOY_HOST):$(DEPLOY_PATH)/
+	rsync -az --delete --exclude .git --exclude bin --exclude data --exclude .env.deploy --exclude firmware ./ $(DEPLOY_USER)@$(DEPLOY_HOST):$(DEPLOY_PATH)/
 	$(SSH) "cd $(DEPLOY_PATH) && VERSION=$(VERSION) docker compose up -d --build"
 
 deploy-logs:

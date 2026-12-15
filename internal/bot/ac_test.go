@@ -33,17 +33,23 @@ func TestDraftEncoding(t *testing.T) {
 func TestEditDraft(t *testing.T) {
 	d := draftOf(testAC)                                  // on, heat, 29
 	for _, op := range []string{"t+", "t+", "t+", "t+"} { // capped at 32
-		d, _ = editDraft(d, op)
+		d, _ = editDraft(d, defaultTempRange, op)
 	}
-	d, _ = editDraft(d, "p0")
-	d, _ = editDraft(d, "mc")
+	d, _ = editDraft(d, defaultTempRange, "p0")
+	d, _ = editDraft(d, defaultTempRange, "mc")
 	if d != (acDraft{On: false, Mode: home.ModeCool, Target: 32}) {
 		t.Fatalf("draft = %+v", d)
 	}
 	for _, op := range []string{"s", "e", "r", "mz", "zz"} {
-		if _, ok := editDraft(d, op); ok {
+		if _, ok := editDraft(d, defaultTempRange, op); ok {
 			t.Errorf("%q is not a draft edit", op)
 		}
+	}
+	// Device-specific range (e.g. Bergen/Haier 16..30).
+	haierLim := tempRange{min: 16, max: 30}
+	d30 := acDraft{On: true, Mode: home.ModeHeat, Target: 30}
+	if _, ok := editDraft(d30, haierLim, "t+"); ok {
+		t.Error("t+ must be blocked at device max 30")
 	}
 	if got := d.describe(); got != "⚫ выключить · ❄️ холод · 32 °C" {
 		t.Errorf("describe = %q", got)
@@ -56,7 +62,7 @@ func TestEditDraft(t *testing.T) {
 
 func TestACKeyboard(t *testing.T) {
 	d := acDraft{On: true, Mode: home.ModeHeat, Target: 32}
-	kb := acKeyboard("tuya-123456789", climateRef(testAC.ID), d)
+	kb := acKeyboard("tuya-123456789", climateRef(testAC.ID), d, defaultTempRange)
 	var texts []string
 	for _, row := range kb.InlineKeyboard {
 		for _, btn := range row {
@@ -101,13 +107,16 @@ func TestACTextAndState(t *testing.T) {
 
 func TestParseTemp(t *testing.T) {
 	for in, want := range map[string]int{"24": 24, " 32 ": 32, "18°": 18, "20 °C": 20, "21 С": 21} {
-		if got, ok := parseTemp(in); !ok || got != want {
+		if got, ok := parseTemp(in, defaultTempRange); !ok || got != want {
 			t.Errorf("parseTemp(%q) = %d, %v", in, got, ok)
 		}
 	}
 	for _, bad := range []string{"33", "15", "abc", ""} {
-		if _, ok := parseTemp(bad); ok {
+		if _, ok := parseTemp(bad, defaultTempRange); ok {
 			t.Errorf("parseTemp(%q) must fail", bad)
 		}
+	}
+	if _, ok := parseTemp("31", tempRange{min: 16, max: 30}); ok {
+		t.Error("31 must fail for 16..30 range")
 	}
 }

@@ -67,11 +67,14 @@ func TestFormatReadings(t *testing.T) {
 		{DeviceID: "m", Device: "Счётчик", Online: true, Kind: home.Energy, Value: 3174.28},
 		{DeviceID: "k", Device: "Кухня", Online: false, Kind: home.Temperature, Value: 12.14},
 		{DeviceID: "k", Device: "Кухня", Online: false, Kind: home.Humidity, Value: 55.6},
+		{DeviceID: "ac:srv", Device: "Кондиционер", Online: true, Kind: home.Diagnostic, Label: "теплообм. внутр.", Unit: "°C", Decimals: 1, Value: 41.5},
+		{DeviceID: "ac:srv", Device: "Кондиционер", Online: true, Kind: home.Diagnostic, Label: "компрессор", Unit: "Гц", Decimals: 0, Value: 45},
 	})
 	for _, want := range []string{
 		"🏠 Викендица",
 		"⚡ Счётчик: 1250 Вт · счётчик 3174,28 кВт·ч",
 		"🌡 Кухня: 12,1 °C · 💧 56 % (офлайн)",
+		"🔧 Кондиционер: теплообм. внутр. 41,5 °C · компрессор 45 Гц",
 	} {
 		if !strings.Contains(got, want) {
 			t.Errorf("missing %q in:\n%s", want, got)

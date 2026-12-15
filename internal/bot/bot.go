@@ -44,6 +44,7 @@ type Bot struct {
 
 	inflight sync.Map // "<homeID>|<switchID>" -> toggle running in background
 	jobs     sync.Map // job ID -> *retryJob (commands retried in background)
+	acRange  sync.Map // "<homeID>|<ref>" -> tempRange (per-AC set point limits)
 
 	retryEvery, retryFor time.Duration
 

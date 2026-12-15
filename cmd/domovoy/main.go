@@ -31,6 +31,7 @@ import (
 	"github.com/srgkharkov/domovoy_alert_bot/internal/config"
 	"github.com/srgkharkov/domovoy_alert_bot/internal/connectlife"
 	"github.com/srgkharkov/domovoy_alert_bot/internal/energy"
+	"github.com/srgkharkov/domovoy_alert_bot/internal/esp"
 	"github.com/srgkharkov/domovoy_alert_bot/internal/ewelink"
 	homepkg "github.com/srgkharkov/domovoy_alert_bot/internal/home"
 	"github.com/srgkharkov/domovoy_alert_bot/internal/schedule"
@@ -114,6 +115,11 @@ func run(args []string) error {
 					fmt.Println("\nConnectLife: ошибка:", err)
 				}
 			}
+			if cfg.ESP.Enabled() {
+				if err := runCheckESP(cfg.ESP, filepath.Join(cfg.DataDir, "esp_devices.json")); err != nil {
+					fmt.Println("\nESP32: ошибка:", err)
+				}
+			}
 			return nil
 		default:
 			return fmt.Errorf("unknown command %q", args[0])
@@ -133,6 +139,30 @@ func run(args []string) error {
 	if cfg.ConnectLife.Enabled() {
 		cl := connectlife.NewClient(cfg.ConnectLife.Username, cfg.ConnectLife.Password)
 		homes = mergeHome(homes, cfg.ConnectLife.HomeID, homepkg.NewConnectLife(cl, "connectlife", "ConnectLife"), log)
+	}
+	var espHub *esp.Hub
+	if cfg.ESP.Enabled() {
+		tokens := make(map[string]string, len(cfg.ESP.Homes))
+		for _, eh := range cfg.ESP.Homes {
+			tokens[eh.ID] = eh.Token
+		}
+		espHub, err = esp.NewHub(esp.Options{
+			Tokens:    tokens,
+			StorePath: filepath.Join(cfg.DataDir, "esp_devices.json"),
+			Log:       log,
+		})
+		if err != nil {
+			return fmt.Errorf("esp hub: %w", err)
+		}
+		defer espHub.Close()
+		for _, eh := range cfg.ESP.Homes {
+			part := homepkg.NewESP(espHub, eh.ID, eh.Name)
+			if merged, ok := homepkg.Merge(homes, eh.ID, part); ok {
+				homes = merged
+			} else {
+				homes = append(homes, part)
+			}
+		}
 	}
 	b, err := bot.New(ctx, bot.Options{
 		Token:          cfg.Telegram.Token,
@@ -159,14 +189,18 @@ func run(args []string) error {
 	watcher := alert.NewWatcher(home, b.Notifier(cfg.Alerts.ChatIDs), alert.DefaultRules, cfg.Alerts.PollInterval, log)
 	go watcher.Run(ctx)
 
-	if cfg.Alerts.PushSecret != "" {
-		extra := map[string]http.Handler{}
-		if cfg.EWeLink.Enabled() {
-			extra["/ewelink/oauth"] = ewelink.OAuthHandler(newEWeLinkClient(cfg), log)
-		}
-		go runPushServer(ctx, cfg.Alerts.PushListenAddr, cfg.Alerts.PushSecret, home, watcher, extra, log)
-	} else {
+	extra := map[string]http.Handler{}
+	if cfg.EWeLink.Enabled() {
+		extra["/ewelink/oauth"] = ewelink.OAuthHandler(newEWeLinkClient(cfg), log)
+	}
+	if espHub != nil {
+		extra["/esp/ws"] = espHub
+	}
+	if cfg.Alerts.PushSecret == "" {
 		log.Warn("PUSH_SECRET not set: Aqara push disabled, alerts rely on polling", "interval", cfg.Alerts.PollInterval)
+	}
+	if cfg.Alerts.PushSecret != "" || len(extra) > 0 {
+		go runPushServer(ctx, cfg.Alerts.PushListenAddr, cfg.Alerts.PushSecret, home, watcher, extra, log)
 	}
 
 	log.Info("domovoy started", "version", version, "alert_chats", len(cfg.Alerts.ChatIDs))
@@ -433,18 +467,40 @@ func runCheckConnectLife(ctx context.Context, c *connectlife.Client) error {
 	return nil
 }
 
+// runCheckESP prints configured ESP32 homes and their persisted devices.
+func runCheckESP(cfg config.ESP, storePath string) error {
+	tokens := make(map[string]string, len(cfg.Homes))
+	for _, h := range cfg.Homes {
+		tokens[h.ID] = h.Token
+	}
+	hub, err := esp.NewHub(esp.Options{Tokens: tokens, StorePath: storePath})
+	if err != nil {
+		return err
+	}
+	for _, h := range cfg.Homes {
+		devs := hub.Devices(h.ID)
+		fmt.Printf("\nESP32: 🏠 %s  [%s], устройств %d\n", h.Name, h.ID, len(devs))
+		for _, d := range devs {
+			fmt.Printf("  • %-28s %-26s %s\n", d.Name, d.Model, d.ID)
+		}
+	}
+	return nil
+}
+
 func newTuyaClient(cfg config.Tuya) *tuya.Client {
 	return tuya.NewClient(tuya.Options{BaseURL: cfg.APIURL, AccessID: cfg.AccessID, Secret: cfg.Secret})
 }
 
-// runPushServer serves Aqara Message Push callbacks on /aqara/push/<secret>.
-// TLS is terminated by the reverse proxy (Caddy) in front of the container.
+// runPushServer serves Aqara Message Push callbacks, eWeLink OAuth redirects
+// and the ESP32 WebSocket hub. TLS is terminated by Caddy in front of the container.
 func runPushServer(ctx context.Context, addr, secret string, home *aqara.Client, w *alert.Watcher, extra map[string]http.Handler, log *slog.Logger) {
 	mux := http.NewServeMux()
 	for path, h := range extra {
 		mux.Handle(path, h)
 	}
-	mux.Handle("/aqara/push/"+secret, aqara.PushHandler(home, w.HandleReports, log))
+	if secret != "" {
+		mux.Handle("/aqara/push/"+secret, aqara.PushHandler(home, w.HandleReports, log))
+	}
 	mux.HandleFunc("/healthz", func(rw http.ResponseWriter, _ *http.Request) {
 		_, _ = rw.Write([]byte("ok"))
 	})
@@ -463,7 +519,7 @@ func runPushServer(ctx context.Context, addr, secret string, home *aqara.Client,
 		_ = srv.Shutdown(shutdownCtx)
 	}()
 
-	log.Info("aqara push receiver listening", "addr", addr)
+	log.Info("http server listening", "addr", addr, "aqara_push", secret != "", "extra_routes", len(extra))
 	if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		log.Error("push server stopped", "err", err)
 	}

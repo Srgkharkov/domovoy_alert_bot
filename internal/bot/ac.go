@@ -37,8 +37,30 @@ var modeCodes = map[string]string{
 	home.ModeCool: "c", home.ModeHeat: "h", home.ModeDry: "d", home.ModeFan: "f", home.ModeAuto: "a",
 }
 
-// acLimits: set point range of Hisense split ACs.
-var acLimits = home.Climate{Min: 16, Max: 32}
+// tempRange is the allowed set point range of an air conditioner (°C).
+type tempRange struct{ min, max int }
+
+// defaultTempRange is used before a device's limits have been observed.
+var defaultTempRange = tempRange{min: 16, max: 32}
+
+func rangeOf(c home.Climate) tempRange {
+	r := defaultTempRange
+	if c.Min > 0 && c.Max >= c.Min {
+		r = tempRange{min: int(c.Min), max: int(c.Max)}
+	}
+	return r
+}
+
+func (b *Bot) rememberACRange(homeID, ref string, c home.Climate) {
+	b.acRange.Store(homeID+"|"+ref, rangeOf(c))
+}
+
+func (b *Bot) tempRangeOf(homeID, ref string) tempRange {
+	if v, ok := b.acRange.Load(homeID + "|" + ref); ok {
+		return v.(tempRange)
+	}
+	return defaultTempRange
+}
 
 // climateRef is a short stable reference to a device ID for callback data.
 func climateRef(id string) string {
@@ -144,11 +166,11 @@ func stateFromText(text string) string {
 	return state
 }
 
-func acKeyboard(homeID, ref string, d acDraft) tgbotapi.InlineKeyboardMarkup {
+func acKeyboard(homeID, ref string, d acDraft, lim tempRange) tgbotapi.InlineKeyboardMarkup {
 	data := func(op string) string {
 		return callbackACPrefix + homeID + "|" + ref + "|" + d.encode() + "|" + op
 	}
-	rows := append(acDraftRows(d, data),
+	rows := append(acDraftRows(d, lim, data),
 		tgbotapi.NewInlineKeyboardRow(
 			tgbotapi.NewInlineKeyboardButtonData("✅ Отправить", data("s")),
 			tgbotapi.NewInlineKeyboardButtonData("↩️ Как сейчас", data("x")),
@@ -163,7 +185,7 @@ func acKeyboard(homeID, ref string, d acDraft) tgbotapi.InlineKeyboardMarkup {
 
 // acDraftRows are the power, mode and set point rows of a draft editor;
 // data builds the callback data of an op (see editDraft, "e" = type).
-func acDraftRows(d acDraft, data func(op string) string) [][]tgbotapi.InlineKeyboardButton {
+func acDraftRows(d acDraft, lim tempRange, data func(op string) string) [][]tgbotapi.InlineKeyboardButton {
 	mark := func(sel bool, s string) string {
 		if sel {
 			return "✓" + s
@@ -181,11 +203,11 @@ func acDraftRows(d acDraft, data func(op string) string) [][]tgbotapi.InlineKeyb
 	rows = append(rows, modes)
 
 	var temp []tgbotapi.InlineKeyboardButton
-	if float64(d.Target-1) >= acLimits.Min {
+	if d.Target-1 >= lim.min {
 		temp = append(temp, tgbotapi.NewInlineKeyboardButtonData("− 1°", data("t-")))
 	}
 	temp = append(temp, tgbotapi.NewInlineKeyboardButtonData(fmt.Sprintf("✏️ %d °C", d.Target), data("e")))
-	if float64(d.Target+1) <= acLimits.Max {
+	if d.Target+1 <= lim.max {
 		temp = append(temp, tgbotapi.NewInlineKeyboardButtonData("+ 1°", data("t+")))
 	}
 	return append(rows, temp)
@@ -198,13 +220,13 @@ func openACData(homeID, deviceID string) string {
 }
 
 // editDraft applies a draft-only op; ok is false for other ops.
-func editDraft(d acDraft, op string) (acDraft, bool) {
+func editDraft(d acDraft, lim tempRange, op string) (acDraft, bool) {
 	switch {
 	case op == "p0" || op == "p1":
 		d.On = op == "p1"
-	case op == "t-" && float64(d.Target-1) >= acLimits.Min:
+	case op == "t-" && d.Target-1 >= lim.min:
 		d.Target--
-	case op == "t+" && float64(d.Target+1) <= acLimits.Max:
+	case op == "t+" && d.Target+1 <= lim.max:
 		d.Target++
 	case strings.HasPrefix(op, "m"):
 		for mode, code := range modeCodes {
@@ -236,9 +258,10 @@ func (b *Bot) handleACCallback(ctx context.Context, q *tgbotapi.CallbackQuery) {
 		return
 	}
 	state := stateFromText(q.Message.Text)
+	lim := b.tempRangeOf(homeID, ref)
 
 	// Draft edits: instant, no cloud requests.
-	if nd, ok := editDraft(d, op); ok {
+	if nd, ok := editDraft(d, lim, op); ok {
 		b.answerCallback(q.ID, "")
 		b.editACPanel(chatID, msgID, homeID, ref, state, nd, "")
 		return
@@ -256,6 +279,7 @@ func (b *Bot) handleACCallback(ctx context.Context, q *tgbotapi.CallbackQuery) {
 			b.log.Error("load climates", "home", homeID, "err", err)
 			return
 		}
+		b.rememberACRange(homeID, ref, *c)
 		b.answerCallback(q.ID, "")
 		if op != "r" {
 			d = draftOf(*c)
@@ -275,6 +299,7 @@ func (b *Bot) handleACCallback(ctx context.Context, q *tgbotapi.CallbackQuery) {
 		b.log.Error("load climates", "home", homeID, "err", err)
 		return
 	}
+	b.rememberACRange(homeID, ref, *c)
 	key := homeID + "|" + c.ID
 	if _, busy := b.inflight.LoadOrStore(key, true); busy {
 		b.answerCallback(q.ID, "⏳ Команда уже выполняется")
@@ -331,7 +356,7 @@ func findClimate(ctx context.Context, cl home.Climater, ref string) (*home.Clima
 }
 
 func (b *Bot) editACPanel(chatID int64, msgID int, homeID, ref, state string, d acDraft, footer string) {
-	kb := acKeyboard(homeID, ref, d)
+	kb := acKeyboard(homeID, ref, d, b.tempRangeOf(homeID, ref))
 	kb.InlineKeyboard = append(kb.InlineKeyboard, b.cancelRows(chatID, msgID)...)
 	edit := tgbotapi.NewEditMessageTextAndMarkup(chatID, msgID, acText(state, d, footer), kb)
 	if _, err := b.api.Send(edit); err != nil && !strings.Contains(err.Error(), "message is not modified") {
@@ -340,10 +365,11 @@ func (b *Bot) editACPanel(chatID int64, msgID int, homeID, ref, state string, d 
 }
 
 func (b *Bot) askTemperature(chatID int64, panelID int, homeID, ref, state string, d acDraft) {
-	b.ask(chatID, panelID, homeID, tempQuestion(), "например, 24", func(m *tgbotapi.Message) bool {
-		t, ok := parseTemp(m.Text)
+	lim := b.tempRangeOf(homeID, ref)
+	b.ask(chatID, panelID, homeID, tempQuestion(lim), "например, 24", func(m *tgbotapi.Message) bool {
+		t, ok := parseTemp(m.Text, lim)
 		if !ok {
-			b.reply(m.Chat.ID, tempRetry())
+			b.reply(m.Chat.ID, tempRetry(lim))
 			return false
 		}
 		d.Target = t
@@ -352,19 +378,19 @@ func (b *Bot) askTemperature(chatID int64, panelID int, homeID, ref, state strin
 	})
 }
 
-func tempQuestion() string {
-	return fmt.Sprintf("Введите температуру от %d до %d °C ответом на это сообщение.", int(acLimits.Min), int(acLimits.Max))
+func tempQuestion(lim tempRange) string {
+	return fmt.Sprintf("Введите температуру от %d до %d °C ответом на это сообщение.", lim.min, lim.max)
 }
 
-func tempRetry() string {
-	return fmt.Sprintf("Нужно число от %d до %d. Ответьте на сообщение ещё раз.", int(acLimits.Min), int(acLimits.Max))
+func tempRetry(lim tempRange) string {
+	return fmt.Sprintf("Нужно число от %d до %d. Ответьте на сообщение ещё раз.", lim.min, lim.max)
 }
 
 // parseTemp accepts "24", "24°", "24 °C".
-func parseTemp(s string) (int, bool) {
+func parseTemp(s string, lim tempRange) (int, bool) {
 	s = strings.TrimSpace(strings.TrimRight(strings.TrimSpace(s), "°CcС "))
 	t, err := strconv.Atoi(s)
-	if err != nil || float64(t) < acLimits.Min || float64(t) > acLimits.Max {
+	if err != nil || t < lim.min || t > lim.max {
 		return 0, false
 	}
 	return t, true

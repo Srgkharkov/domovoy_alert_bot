@@ -20,7 +20,8 @@
 | `internal/tuya` | Клиент Tuya Cloud Open API: подпись HMAC-SHA256, токен (simple mode), дома, устройства, спецификации DP. |
 | `internal/ewelink` | Клиент eWeLink (CoolKit) API v2: OAuth2 (код → токен), обновление токена, дома, устройства, `params`. |
 | `internal/connectlife` | Клиент ConnectLife (Hisense): вход по паролю Gigya → JWT → OAuth, подписанные запросы к шлюзу HijuConn. |
-| `internal/home` | Интерфейс `Home` (устройства, показания) и адаптеры Aqara и Tuya. Команды `/devices`, `/status` работают через него. |
+| `internal/esp` | WebSocket-хаб (`/esp/ws`) для локальных плат ESP32 за NAT: Bearer-токен дома, реестр `esp_devices.json`, команды с `ack`. |
+| `internal/home` | Интерфейс `Home` (устройства, показания) и адаптеры Aqara, Tuya, eWeLink, ConnectLife и ESP32. |
 | `internal/bot` | Логика Telegram. От Aqara зависит только через интерфейс `SmartHome`, поэтому его можно тестировать с подменой. |
 
 ## Aqara Open API
@@ -91,11 +92,28 @@ eWeLink возвращает браузер на `/ewelink/oauth?code&region&sta
 «⏳ … не отвечает (попытка N)» и кнопка «✖ Отменить: …» (`hx:<jobID>`, доступна всем чатам дома).
 Итог — ✅, «⚠️ так и не ответил за час», «✖ … отменил(а)» или ошибка. Задания живут в памяти: перезапуск бота их сбрасывает.
 
+## ESP32 WebSocket (`/esp/ws`)
+
+Локальные платы ESP32-C3 (прошивка `firmware/esp-ac/`, PlatformIO) сами открывают исходящее `wss://` соединение
+через Caddy к `/esp/ws` с заголовком `Authorization: Bearer <token>` (токен дома из `ESP_HOMES`, сравнение в
+постоянном времени). Домашний статичный IP и отдельный MQTT-брокер не нужны.
+
+- При подключении плата шлёт `hello` со стабильным `device_id` (из заводского MAC) и именем из Captive Portal;
+  известные устройства сохраняются в `DATA_DIR/esp_devices.json`, поэтому после перезапуска бота офлайн-платы
+  остаются видны как 🔴.
+- Состояние кондиционера и сервисные датчики (`big_data` протокола Haier `hOn`: теплообменники, улица, оттайка,
+  частота и ток компрессора, ЭРВ, мощность) приходят в кадрах `state` и отображаются в `/status` (`home.Diagnostic`,
+  значок `🔧`).
+- Команды `cmd` (`set_climate`) ждут ответа `ack` после подтверждения по UART; при офлайне или таймауте адаптер
+  `home.ESP` возвращает `home.ErrOffline` / `home.ErrNotConfirmed`, задействуя штатные повторы (`retry.go`).
+- Настройка Wi-Fi, адреса сервера, токена, имени и протокола (`auto` / `hOn` / `SmartAir2`) делается через
+  Captive Portal платы и хранится в NVS; сброс к заводским — удержание кнопки `GPIO3` (или `BOOT` `GPIO9`) 5 с.
+
 ## Кондиционер (настройка из `/light`)
 
-`home.Climater` (`Climates`, `SetClimate`) реализуют `home.ConnectLife` и `home.Composite`. Режимы Hisense
+`home.Climater` (`Climates`, `SetClimate`) реализуют `home.ConnectLife`, `home.ESP` и `home.Composite`. Режимы Hisense
 (`t_work_mode`, по плагину Connectlife-LLC): `0` вентилятор, `1` тепло, `2` холод, `3` осушение, `4` авто;
-уставка `t_temp` 16–32 °C (диапазон сплит-систем типа 009 из описания устройства в том же плагине), шаг 1°.
+диапазон уставок берётся из конкретного устройства (`Climate.Min`/`Max`: `16–32 °C` у Hisense, `16–30 °C` у Haier/Bergen), шаг 1°.
 
 Связь с кондиционером плохая, поэтому управление — «настроить, потом отправить»: кнопка кондиционера в пульте
 (`home.Switch.Settings`) заменяет пульт в том же сообщении на панель настройки. Питание, режим и температура

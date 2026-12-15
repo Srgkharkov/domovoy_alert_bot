@@ -21,6 +21,7 @@ type Config struct {
 	Tuya        Tuya
 	EWeLink     EWeLink
 	ConnectLife ConnectLife
+	ESP         ESP
 	Alerts      Alerts
 	DataDir     string // directory for persistent state (Aqara tokens)
 	// HomeTimezones: home ID -> IANA zone for scenarios (HOME_TIMEZONES);
@@ -123,6 +124,21 @@ type ConnectLife struct {
 	HomeID   string // merge appliances into this home (e.g. "tuya-123"); empty = separate home
 }
 
+// ESPHome configures one home backed by local ESP32 devices connecting over WebSocket.
+type ESPHome struct {
+	ID    string // stable home ID (e.g. "dacha", or an existing home ID to merge into)
+	Name  string // display name shown in Telegram
+	Token string // shared Bearer token authorizing ESP32 boards into this home
+}
+
+// ESP holds settings for ESP32 WebSocket homes (ESP_HOMES).
+type ESP struct {
+	Homes []ESPHome
+}
+
+// Enabled reports whether any ESP32 homes are configured.
+func (e ESP) Enabled() bool { return len(e.Homes) > 0 }
+
 // Enabled reports whether ConnectLife is configured.
 func (c ConnectLife) Enabled() bool { return c.Username != "" }
 
@@ -192,6 +208,11 @@ func Load() (*Config, error) {
 		return nil, fmt.Errorf("HOME_TIMEZONES: %w", err)
 	}
 
+	espHomes, err := parseESPHomes(os.Getenv("ESP_HOMES"))
+	if err != nil {
+		return nil, fmt.Errorf("ESP_HOMES: %w", err)
+	}
+
 	return &Config{
 		Telegram: Telegram{
 			Token:          os.Getenv("TELEGRAM_BOT_TOKEN"),
@@ -224,6 +245,9 @@ func Load() (*Config, error) {
 			Username: os.Getenv("CONNECTLIFE_USERNAME"),
 			Password: os.Getenv("CONNECTLIFE_PASSWORD"),
 			HomeID:   os.Getenv("CONNECTLIFE_HOME"),
+		},
+		ESP: ESP{
+			Homes: espHomes,
 		},
 		Alerts: Alerts{
 			ChatIDs:        alertChats,
@@ -316,6 +340,42 @@ func parseInt64List(s string) ([]int64, error) {
 			return nil, fmt.Errorf("invalid chat id %q: %w", part, err)
 		}
 		out = append(out, n)
+	}
+	return out, nil
+}
+
+// parseESPHomes parses "id:Name:token,..." for ESP_HOMES.
+func parseESPHomes(s string) ([]ESPHome, error) {
+	var out []ESPHome
+	seenID := map[string]bool{}
+	seenTok := map[string]bool{}
+	for _, part := range strings.Split(s, ",") {
+		part = strings.TrimSpace(part)
+		if part == "" {
+			continue
+		}
+		fields := strings.SplitN(part, ":", 3)
+		if len(fields) != 3 {
+			return nil, fmt.Errorf("expected id:name:token, got %q", part)
+		}
+		id := strings.TrimSpace(fields[0])
+		name := strings.TrimSpace(fields[1])
+		tok := strings.TrimSpace(fields[2])
+		if id == "" || name == "" || tok == "" {
+			return nil, fmt.Errorf("empty id, name or token in %q", part)
+		}
+		if strings.ContainsAny(id, "| ") {
+			return nil, fmt.Errorf("invalid home id %q", id)
+		}
+		if seenID[id] {
+			return nil, fmt.Errorf("duplicate home id %q", id)
+		}
+		if seenTok[tok] {
+			return nil, fmt.Errorf("duplicate token for home %q", id)
+		}
+		seenID[id] = true
+		seenTok[tok] = true
+		out = append(out, ESPHome{ID: id, Name: name, Token: tok})
 	}
 	return out, nil
 }

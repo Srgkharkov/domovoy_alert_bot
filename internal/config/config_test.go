@@ -57,3 +57,31 @@ func TestParseTempSensors(t *testing.T) {
 		t.Error("a pair without = must be rejected")
 	}
 }
+
+func TestParseESPHomes(t *testing.T) {
+	got, err := parseESPHomes(" apt : Квартира : tok1 , dacha:Дача:tok2,")
+	if err != nil {
+		t.Fatalf("parseESPHomes: %v", err)
+	}
+	want := []ESPHome{
+		{ID: "apt", Name: "Квартира", Token: "tok1"},
+		{ID: "dacha", Name: "Дача", Token: "tok2"},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %+v, want %+v", got, want)
+	}
+	for _, bad := range []string{
+		"broken",
+		"id:name",
+		":name:tok",
+		"id::tok",
+		"id:name:",
+		"bad|id:Name:tok",
+		"a:A:tok,a:B:tok2",
+		"a:A:same,b:B:same",
+	} {
+		if _, err := parseESPHomes(bad); err == nil {
+			t.Errorf("parseESPHomes(%q) must fail", bad)
+		}
+	}
+}

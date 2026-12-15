@@ -175,6 +175,18 @@ func formatReadings(homeName string, readings []home.Reading) string {
 					icon = "⚡"
 				}
 				parts = append(parts, "счётчик "+formatNum(r.Value, 2)+" кВт·ч")
+			case home.Diagnostic:
+				if icon == "•" {
+					icon = "🔧"
+				}
+				val := formatNum(r.Value, r.Decimals)
+				if r.Unit != "" {
+					val += " " + r.Unit
+				}
+				if r.Label != "" {
+					val = r.Label + " " + val
+				}
+				parts = append(parts, val)
 			}
 		}
 		line := fmt.Sprintf("%s %s: %s", icon, group[0].Device, strings.Join(parts, " · "))

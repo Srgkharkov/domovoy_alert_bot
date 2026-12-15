@@ -10,6 +10,10 @@
 	handle /ewelink/oauth {
 		reverse_proxy bot:8080
 	}
+	# ESP32 devices (WebSocket, authenticated with Bearer token).
+	handle /esp/ws {
+		reverse_proxy bot:8080
+	}
 	handle /healthz {
 		reverse_proxy bot:8080
 	}
