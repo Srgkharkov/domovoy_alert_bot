@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"net/http"
 	"strconv"
 	"strings"
 )
@@ -49,6 +50,13 @@ func (c *Client) Home(ctx context.Context, homeID int64) (*Home, error) {
 		return nil, err
 	}
 	return &h, nil
+}
+
+// SendCommands sets data points of a device, e.g. {"switch_1": true}.
+func (c *Client) SendCommands(ctx context.Context, deviceID string, cmds []Status) error {
+	var ok bool
+	body := map[string]any{"commands": cmds}
+	return c.call(ctx, http.MethodPost, fmt.Sprintf("/v1.0/devices/%s/commands", deviceID), nil, body, &ok)
 }
 
 // HomeDevices lists devices of a home together with their current status.

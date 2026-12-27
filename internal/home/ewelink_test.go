@@ -88,11 +88,14 @@ func TestCompositeRoutesSwitches(t *testing.T) {
 		t.Fatalf("id/name = %s/%s", c.ID(), c.Name())
 	}
 	sw, err := c.Switches(context.Background())
-	if err != nil || len(sw) != 4 || sw[0].ID != "1:boiler" {
+	if err != nil || len(sw) != 7 || sw[0].ID != "1:boiler" { // 4 eWeLink + 3 Tuya
 		t.Fatalf("switches = %+v, %v", sw, err)
 	}
 	if err := c.SetSwitch(context.Background(), "1:valve", true); err != nil || api.set[0]["_id"] != "valve" {
 		t.Fatalf("set: %v %v", err, api.set)
+	}
+	if err := c.SetSwitch(context.Background(), "0:l/switch_1", true); err != nil {
+		t.Fatalf("set tuya: %v", err)
 	}
 	for _, bad := range []string{"0:x", "9:x", "x"} {
 		if c.SetSwitch(context.Background(), bad, true) == nil {
@@ -104,7 +107,7 @@ func TestCompositeRoutesSwitches(t *testing.T) {
 		t.Fatalf("readings = %+v, %v", rs, err)
 	}
 	devs, _ := c.Devices(context.Background())
-	if len(devs) != 7 {
+	if len(devs) != 10 {
 		t.Errorf("devices = %d", len(devs))
 	}
 }

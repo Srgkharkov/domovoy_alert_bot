@@ -7,7 +7,18 @@ import (
 	"github.com/srgkharkov/domovoy_alert_bot/internal/tuya"
 )
 
-type fakeTuyaAPI struct{ specCalls int }
+type fakeTuyaAPI struct {
+	specCalls int
+	sent      map[string][]tuya.Status
+}
+
+func (f *fakeTuyaAPI) SendCommands(_ context.Context, id string, cmds []tuya.Status) error {
+	if f.sent == nil {
+		f.sent = map[string][]tuya.Status{}
+	}
+	f.sent[id] = append(f.sent[id], cmds...)
+	return nil
+}
 
 func (f *fakeTuyaAPI) HomeDevices(context.Context, int64) ([]tuya.Device, error) {
 	return []tuya.Device{
@@ -17,6 +28,11 @@ func (f *fakeTuyaAPI) HomeDevices(context.Context, int64) ([]tuya.Device, error)
 			{Code: "fault", Value: float64(0)},
 		}},
 		{ID: "g", Name: "Шлюз", Online: true}, // no readings, no spec request
+		{ID: "l", Name: "Свет снаружи", Online: true, Status: []tuya.Status{
+			{Code: "switch_1", Value: false}, {Code: "countdown_1", Value: float64(0)}, {Code: "relay_status", Value: "power_off"},
+		}},
+		{ID: "r", Name: "Реле", Online: true, Status: []tuya.Status{{Code: "switch_2", Value: true}, {Code: "switch_1", Value: false}}},
+		{ID: "x", Name: "Офлайн", Online: false, Status: []tuya.Status{{Code: "switch", Value: true}}},
 		{ID: "k", Name: "Кухня", Online: false, Status: []tuya.Status{
 			{Code: "va_temperature", Value: float64(121)},
 			{Code: "temp_unit_convert", Value: "c"},
@@ -67,5 +83,36 @@ func TestTuyaReadings(t *testing.T) {
 	}
 	if api.specCalls != 2 {
 		t.Errorf("spec calls = %d, want 2 (cached, gateway skipped)", api.specCalls)
+	}
+}
+
+func TestTuyaSwitches(t *testing.T) {
+	api := &fakeTuyaAPI{}
+	h := NewTuya(api, 1, "Викендица")
+	list, err := h.Switches(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []Switch{
+		{ID: "l/switch_1", Label: "Свет снаружи"},
+		{ID: "r/switch_1", Label: "Реле · 1"},
+		{ID: "r/switch_2", Label: "Реле · 2", On: true},
+	}
+	if len(list) != len(want) {
+		t.Fatalf("switches = %+v", list)
+	}
+	for i := range want {
+		if list[i] != want[i] {
+			t.Errorf("switch %d = %+v, want %+v", i, list[i], want[i])
+		}
+	}
+	if err := h.SetSwitch(context.Background(), "l/switch_1", true); err != nil {
+		t.Fatal(err)
+	}
+	if got := api.sent["l"]; len(got) != 1 || got[0].Code != "switch_1" || got[0].Value != true {
+		t.Errorf("sent = %+v", api.sent)
+	}
+	if h.SetSwitch(context.Background(), "bad", true) == nil {
+		t.Error("bad id must fail")
 	}
 }

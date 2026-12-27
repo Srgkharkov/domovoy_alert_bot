@@ -3,6 +3,7 @@ package home
 import (
 	"context"
 	"fmt"
+	"sort"
 	"strings"
 	"sync"
 
@@ -13,6 +14,7 @@ import (
 type TuyaAPI interface {
 	HomeDevices(ctx context.Context, homeID int64) ([]tuya.Device, error)
 	Specification(ctx context.Context, deviceID string) ([]tuya.StatusSpec, error)
+	SendCommands(ctx context.Context, deviceID string, cmds []tuya.Status) error
 }
 
 // tuyaReadingCodes maps Tuya data point codes to reading kinds.
@@ -146,4 +148,72 @@ func (t *Tuya) spec(ctx context.Context, d tuya.Device) (map[string]tuya.StatusS
 	t.specs[d.ID] = m
 	t.mu.Unlock()
 	return m, nil
+}
+
+// switchCodes returns the on/off data points of a device: "switch",
+// "switch_led" (lights) and "switch_1".."switch_N" (relays, breakers).
+func switchCodes(d tuya.Device) []string {
+	var out []string
+	for _, s := range d.Status {
+		if _, isBool := s.Value.(bool); !isBool {
+			continue
+		}
+		c := s.Code
+		if c == "switch" || c == "switch_led" || strings.HasPrefix(c, "switch_") && isDigits(c[len("switch_"):]) {
+			out = append(out, c)
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+func isDigits(s string) bool {
+	if s == "" {
+		return false
+	}
+	for _, r := range s {
+		if r < '0' || r > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+// Switches returns on/off channels of online devices. IDs: "<deviceid>/<code>".
+// Devices with several channels are labelled "<name> · <n>".
+func (t *Tuya) Switches(ctx context.Context) ([]Switch, error) {
+	list, err := t.api.HomeDevices(ctx, t.homeID)
+	if err != nil {
+		return nil, err
+	}
+	var out []Switch
+	for _, d := range list {
+		if !d.Online {
+			continue
+		}
+		codes := switchCodes(d)
+		for _, c := range codes {
+			label := d.Name
+			if len(codes) > 1 {
+				label = fmt.Sprintf("%s · %s", d.Name, strings.TrimPrefix(c, "switch_"))
+			}
+			var on bool
+			for _, s := range d.Status {
+				if s.Code == c {
+					on, _ = s.Value.(bool)
+				}
+			}
+			out = append(out, Switch{ID: d.ID + "/" + c, Label: label, On: on})
+		}
+	}
+	return out, nil
+}
+
+// SetSwitch turns a channel on or off.
+func (t *Tuya) SetSwitch(ctx context.Context, id string, on bool) error {
+	deviceID, code, ok := strings.Cut(id, "/")
+	if !ok || deviceID == "" || code == "" {
+		return fmt.Errorf("bad tuya switch id %q", id)
+	}
+	return t.api.SendCommands(ctx, deviceID, []tuya.Status{{Code: code, Value: on}})
 }

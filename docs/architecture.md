@@ -58,6 +58,7 @@ Sign = md5( lower( "Accesstoken=…&Appid=…&Keyid=…&Nonce=…&Time=…" + Ap
 | `GET /v1.0/homes/{home_id}` | название дома |
 | `GET /v1.0/homes/{home_id}/devices` | устройства дома с текущими DP (`status`) |
 | `GET /v1.0/iot-03/devices/{id}/specification` | единицы и `scale` DP (кэшируется) |
+| `POST /v1.0/devices/{id}/commands` | `/light`: включить/выключить (`switch`, `switch_led`, `switch_1…N`) |
 
 Значения целочисленных DP приходят без запятой: `value / 10^scale`. Коды, которые бот показывает в `/status`:
 `va_temperature`/`temp_current`, `va_humidity`/`humidity_value`, `battery_percentage`, `power_total`/`cur_power`
@@ -183,6 +184,7 @@ eWeLink (реле) и ConnectLife (кондиционер) в доме «Вик�
 
 Пульт `/light` работает для дома Aqara (`light.go`, имена каналов Aqara) и для домов, реализующих `home.Switcher`
 (`light_home.go`, callback `hs:<homeID>|<switchID>`; у составного дома ID выключателя — `<часть>:<id>`).
+У Tuya выключатель — булев DP `switch`, `switch_led` или `switch_N`, ID — `<deviceid>/<code>`.
 Значение для eWeLink пишется в том же типе, что пришёл от устройства: `"on"/"off"` или `true/false` (кран SWV).
 Сценарии и алерты о протечке пока только для Aqara.
 
