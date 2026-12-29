@@ -98,7 +98,7 @@ func (e *ESP) Readings(_ context.Context) ([]Reading, error) {
 	return out, nil
 }
 
-// Switches exposes ESP air conditioners as settings-panel entries on /light.
+// Switches exposes ESP air conditioners as settings-panel entries on /control.
 func (e *ESP) Switches(_ context.Context) ([]Switch, error) {
 	var out []Switch
 	for _, d := range e.hub.Devices(e.id) {

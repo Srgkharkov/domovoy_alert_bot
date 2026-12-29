@@ -13,7 +13,7 @@ import (
 	"github.com/srgkharkov/domovoy_alert_bot/internal/home"
 )
 
-// Air conditioner settings, opened from the /light panel (the AC button
+// Air conditioner settings, opened from the /control panel (the AC button
 // replaces the panel in the same message; "← К пульту" brings it back).
 //
 // The connection to the AC is poor, so the user first sets power, mode and
@@ -254,7 +254,7 @@ func (b *Bot) handleACCallback(ctx context.Context, q *tgbotapi.CallbackQuery) {
 	h, isClimater := hm.(home.Climater)
 	d, ok := decodeDraft(parts[2])
 	if !isClimater || (!ok && op != "o") {
-		b.answerCallback(q.ID, "⚠️ Панель устарела, отправьте /light заново")
+		b.answerCallback(q.ID, "⚠️ Панель устарела, отправьте /control заново")
 		return
 	}
 	state := stateFromText(q.Message.Text)

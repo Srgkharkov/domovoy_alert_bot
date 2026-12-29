@@ -20,7 +20,7 @@ const (
 
 func commandList() []tgbotapi.BotCommand {
 	return []tgbotapi.BotCommand{
-		{Command: "light", Description: "Пульт: свет, розетки, кондиционер"},
+		{Command: "control", Description: "Пульт: свет, розетки, кондиционеры"},
 		{Command: "energy", Description: "Электричество: расход и стоимость"},
 		{Command: "schedule", Description: "Расписание: сценарии по времени"},
 		{Command: "status", Description: "Показания датчиков: температура, мощность"},
@@ -33,7 +33,7 @@ func commandList() []tgbotapi.BotCommand {
 
 const helpText = `Домовой на связи 🏠
 
-/light — пульт: свет, розетки, кондиционер (⚙️ — настройка)
+/control — пульт: свет, розетки, кондиционеры (⚙️ — настройка)
 /energy — электричество: расход и стоимость за день, неделю, месяц
 /schedule — расписание: например, «в 0:00 включить обогрев»
 /status — показания датчиков: температура, влажность, мощность
@@ -72,7 +72,9 @@ func (b *Bot) handleCommand(ctx context.Context, m *tgbotapi.Message) {
 		b.cmdScenes(ctx, chatID)
 	case "energy":
 		b.cmdEnergy(chatID)
-	case "light", "schedule", "devices", "status":
+	case "control", "light": // /light: the old name, kept as an alias
+		b.runPerHome(ctx, chatID, "control")
+	case "schedule", "devices", "status":
 		b.runPerHome(ctx, chatID, cmd)
 	case "access":
 		b.cmdAccess(chatID)

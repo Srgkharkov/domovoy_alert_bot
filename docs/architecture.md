@@ -44,7 +44,7 @@ Sign = md5( lower( "Accesstoken=…&Appid=…&Keyid=…&Nonce=…&Time=…" + Ap
 | `query.device.info` | `/devices` |
 | `query.position.info`, `query.scene.listByPositionId` | `/scenes` |
 | `config.scene.run` | кнопка сценария |
-| `query.resource.value`, `query.resource.name`, `write.resource.device` | `/light`: состояние, имена каналов, переключение |
+| `query.resource.value`, `query.resource.name`, `write.resource.device` | `/control`: состояние, имена каналов, переключение |
 
 ## Tuya Cloud API
 
@@ -58,7 +58,7 @@ Sign = md5( lower( "Accesstoken=…&Appid=…&Keyid=…&Nonce=…&Time=…" + Ap
 | `GET /v1.0/homes/{home_id}` | название дома |
 | `GET /v1.0/homes/{home_id}/devices` | устройства дома с текущими DP (`status`) |
 | `GET /v1.0/iot-03/devices/{id}/specification` | единицы и `scale` DP (кэшируется) |
-| `POST /v1.0/devices/{id}/commands` | `/light`: включить/выключить (`switch`, `switch_led`, `switch_1…N`) |
+| `POST /v1.0/devices/{id}/commands` | `/control`: включить/выключить (`switch`, `switch_led`, `switch_1…N`) |
 
 Значения целочисленных DP приходят без запятой: `value / 10^scale`. Коды, которые бот показывает в `/status`:
 `va_temperature`/`temp_current`, `va_humidity`/`humidity_value`, `battery_percentage`, `power_total`/`cur_power`
@@ -110,7 +110,7 @@ eWeLink возвращает браузер на `/ewelink/oauth?code&region&sta
 - Настройка Wi-Fi, адреса сервера, токена, имени и протокола (`auto` / `hOn` / `SmartAir2`) делается через
   Captive Portal платы и хранится в NVS; сброс к заводским — удержание кнопки `GPIO3` (или `BOOT` `GPIO9`) 5 с.
 
-## Кондиционер (настройка из `/light`)
+## Кондиционер (настройка из `/control`)
 
 `home.Climater` (`Climates`, `SetClimate`) реализуют `home.ConnectLife`, `home.ESP` и `home.Composite`. Режимы Hisense
 (`t_work_mode`, по плагину Connectlife-LLC): `0` вентилятор, `1` тепло, `2` холод, `3` осушение, `4` авто;
@@ -140,7 +140,7 @@ eWeLink возвращает браузер на `/ewelink/oauth?code&region&sta
 ищется заново при каждой попытке; отсутствие в списке считается «не на связи» и повторяется.
 
 Редактирование — кнопками: `sc:<op>|…` (список, выбор устройства, карточка, время, пауза, «выполнить сейчас»,
-удаление с подтверждением) и `se:<id>|<draft>|<op>` — редактор настроек кондиционера (те же кнопки, что в `/light`,
+удаление с подтверждением) и `se:<id>|<draft>|<op>` — редактор настроек кондиционера (те же кнопки, что в `/control`,
 с «💾 Сохранить»). Время и температура вводятся ответом на сообщение бота (`prompts.go`, ForceReply).
 
 ## Электричество
@@ -182,7 +182,7 @@ eWeLink возвращает браузер на `/ewelink/oauth?code&region&sta
 eWeLink (реле) и ConnectLife (кондиционер) в доме «Викендица» — устройства, показания и выключатели складываются.
 Если одно облако не отвечает, остальные части дома продолжают работать, а в `/devices` появляется строка «⚠️ <облако>».
 
-Пульт `/light` работает для дома Aqara (`light.go`, имена каналов Aqara) и для домов, реализующих `home.Switcher`
+Пульт `/control` работает для дома Aqara (`light.go`, имена каналов Aqara) и для домов, реализующих `home.Switcher`
 (`light_home.go`, callback `hs:<homeID>|<switchID>`; у составного дома ID выключателя — `<часть>:<id>`).
 У Tuya выключатель — булев DP `switch`, `switch_led` или `switch_N`, ID — `<deviceid>/<code>`.
 Значение для eWeLink пишется в том же типе, что пришёл от устройства: `"on"/"off"` или `true/false` (кран SWV).
@@ -209,9 +209,9 @@ eWeLink (реле) и ConnectLife (кондиционер) в доме «Вик�
 - **Токен в файле на томе:** это единственное состояние бота. Отдельная БД не нужна.
 - **Минимум зависимостей:** HTTP-клиент Aqara написан на `net/http`, логи пишутся через `log/slog`.
 
-## Пульт `/light`
+## Пульт `/control`
 
-Поддерживаемые модели и их ресурсы on/off заданы в `switchChannels` в файле `internal/bot/light.go`:
+Поддерживаемые модели и их ресурсы on/off заданы в `switchChannels` в файле `internal/bot/control.go`:
 
 | Модель | Ресурсы | Значения |
 |---|---|---|
